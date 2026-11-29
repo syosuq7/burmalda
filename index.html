@@ -2938,11 +2938,37 @@ function gcLater(ms) { if (!gcSes() || gcCfg().auto === false) return; clearTime
 document.addEventListener('visibilitychange', () => { if (!gcSes()) return; if (document.visibilityState === 'hidden') { clearTimeout(gcTimer); gcSync(); } else gcLater(1500); });
 setTimeout(() => { if (gcSes()) gcSync(); }, 3500);
 /* --- окно «Облако» --- */
-function gcStart() {
-  const v = id => (($(id) || {}).value || '').trim(), c = gcCfg();
-  try { localStorage.setItem('mm_gcfg', JSON.stringify({ key: v('gcKey'), cid: v('gcCid'), sec: v('gcSec'), db: v('gcDb'), auto: c.auto })); } catch (_) {}
+const GC_DEF = { key: '', web: '' };   // вписать один раз: Web API Key и Web Client ID из Firebase — тогда у пользователя не будет полей, только кнопка
+const gcKey = () => String(gcCfg().key || GC_DEF.key || '').trim(), gcWeb = () => String(gcCfg().web || GC_DEF.web || '').trim();
+const gcSL = () => window.Capacitor && Capacitor.Plugins && Capacitor.Plugins.SocialLogin;
+function gcSaveCfg(p) { const c = Object.assign(gcCfg(), p); try { localStorage.setItem('mm_gcfg', JSON.stringify(c)); } catch (_) {} }
+/* --- вход одной кнопкой: системный выбор аккаунта Google → id_token → сессия Firebase --- */
+async function gcNative() {
+  const SL = gcSL(), key = gcKey(), web = gcWeb();
+  if (!key || !web) throw new Error('Вставь Web API Key и Web Client ID (один раз).');
+  if (!SL) throw new Error('В этой сборке нет нативного входа — установи свежий APK или войди по коду (запасной способ ниже).');
+  await SL.initialize({ google: { webClientId: web, skipAuthOnlyAuthorizationAfterSignIn: true } });
+  let lr; try { lr = await SL.login({ provider: 'google', options: {} }); } catch (e) {
+    const m = String((e && (e.message || e.code)) || e);
+    if (/cancel/i.test(m)) throw new Error('вход отменён');
+    if (/no credential|NoCredential|no google account|нет аккаунт/i.test(m)) throw new Error('На телефоне нет Google-аккаунта — добавь его в настройках Android и повтори.');
+    throw new Error('Google: ' + m + ' (проверь, что Android-клиент создан с пакетом com.nicever.multillm и SHA-1 ключа сборки, а Web Client ID — типа «Веб-приложение»)');
+  }
+  const idt = lr && lr.result && lr.result.idToken;
+  if (!idt) throw new Error('Google не вернул токен — попробуй ещё раз.');
+  const x = await gcJson('https://identitytoolkit.googleapis.com/v1/accounts:signInWithIdp?key=' + encodeURIComponent(key), { method: 'POST', headers: GC_JSON, body: JSON.stringify({ postBody: 'id_token=' + idt + '&providerId=google.com', requestUri: 'http://localhost', returnIdpCredential: true, returnSecureToken: true }) });
+  if (!x.ok || !x.j || !x.j.idToken) {
+    const m = (x.j && x.j.error && x.j.error.message) || x.status;
+    throw new Error('Firebase: ' + m + (/INVALID_IDP|audience|aud/i.test(String(m)) ? ' — Web Client ID должен быть от провайдера Google в Firebase (Authentication → Sign-in method → Google)' : /API_KEY|referer/i.test(String(m)) ? ' — проверь Web API Key и его ограничения' : ''));
+  }
+  gcSetSes({ uid: x.j.localId, email: x.j.email || '', rt: x.j.refreshToken, it: x.j.idToken, exp: Date.now() + (+x.j.expiresIn || 3600) * 1000 - 60000 });
+}
+function gcStart(mode) {
+  const v = id => (($(id) || {}).value || '').trim();
+  if (mode === 'code') gcSaveCfg({ key: v('gcKeyC') || gcCfg().key || '', cid: v('gcCid'), sec: v('gcSec'), db: v('gcDb') });
+  else if ($('gcWeb')) gcSaveCfg({ key: v('gcKey'), web: v('gcWeb') });
   gcErr = '';
-  gcLogin().then(() => { gcAuth = null; gcRender(); gcSync(true); }).catch(e => { gcAuth = null; gcErr = (e && e.message) || String(e); gcRender(); });
+  (mode === 'code' ? gcLogin() : gcNative()).then(() => { gcAuth = null; gcRender(); gcSync(true); }).catch(e => { gcAuth = null; const m = (e && e.message) || String(e); gcErr = /вход отменён/.test(m) ? '' : m; gcRender(); });
 }
 function gcCancel() { if (gcAuth) gcAuth.stop = true; gcAuth = null; gcRender(); }
 function gcLogout() { if (gcAuth) gcAuth.stop = true; gcAuth = null; gcSetSes(null); gcMsg = ''; gcErr = ''; clearTimeout(gcTimer); gcRender(); }
