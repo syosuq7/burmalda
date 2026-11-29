@@ -6563,5 +6563,165 @@ button{touch-action:manipulation}
 @media (prefers-reduced-motion:reduce){.messages{scroll-behavior:auto}}
 </style>
 
+<style id="thBase">
+.th-grid{display:grid;grid-template-columns:1fr 1fr;gap:8px;margin-bottom:12px}
+.th-sw{display:flex;align-items:center;gap:10px;padding:12px;border:1px solid #34363a;border-radius:12px;background:#151617;color:#ececed;font-size:14px;cursor:pointer;text-align:left}
+.th-sw i{width:22px;height:22px;border-radius:50%;flex-shrink:0;border:1px solid #ffffff33}
+.th-sw.on{border-color:#ececed;background:#26282b}
+.th-row{display:flex;align-items:center;gap:12px;padding:12px;border:1px solid #34363a;border-radius:12px;background:#151617;font-size:14px}
+.th-row input[type=color]{width:46px;height:36px;padding:0;border:0;background:none;flex-shrink:0}
+.th-note{font-size:12px;color:#93969b;line-height:1.55;margin:10px 0}
+.th-dl{display:block;text-align:center;text-decoration:none;padding:14px;border-radius:12px;font-size:15px;font-weight:600;margin:10px 0;color:#fff;background:var(--ac,#6d73e8)}
+.th-ok{color:#6fcf9f}
+</style>
+<script id="themeUpdate">
+/* ===== Темы оформления + обновление приложения ===== */
+(function () {
+  'use strict';
+  const PRESETS = [
+    ['orange', 'Оранжевый', '#e0763a'], ['purple', 'Фиолетовый', '#8b5cf6'], ['blue', 'Синий', '#3b6df0'],
+    ['cyan', 'Голубой', '#1e9bd8'], ['red', 'Красный', '#e5484d'], ['burgundy', 'Бордовый', '#a3243f']
+  ];
+  const KEYS = ['ac', 'ac2', 'acd', 'ach', 'ac3'];
+  const $ = id => document.getElementById(id);
+  const hexRgb = h => [1, 3, 5].map(i => parseInt(h.slice(i, i + 2), 16));
+  function rgbHsl(r, g, b) {
+    r /= 255; g /= 255; b /= 255;
+    const mx = Math.max(r, g, b), mn = Math.min(r, g, b); let h = 0, s = 0; const l = (mx + mn) / 2;
+    if (mx !== mn) { const d = mx - mn; s = l > .5 ? d / (2 - mx - mn) : d / (mx + mn); h = mx === r ? (g - b) / d + (g < b ? 6 : 0) : mx === g ? (b - r) / d + 2 : (r - g) / d + 4; h *= 60; }
+    return [h, s, l];
+  }
+  function hslRgb(h, s, l) {
+    h = (((h % 360) + 360) % 360) / 360;
+    if (!s) { const v = Math.round(l * 255); return [v, v, v]; }
+    const q = l < .5 ? l * (1 + s) : l + s - l * s, p = 2 * l - q;
+    const f = t => { if (t < 0) t += 1; if (t > 1) t -= 1; return t < 1 / 6 ? p + (q - p) * 6 * t : t < .5 ? q : t < 2 / 3 ? p + (q - p) * (2 / 3 - t) * 6 : p; };
+    return [f(h + 1 / 3), f(h), f(h - 1 / 3)].map(x => Math.round(x * 255));
+  }
+  const toHex = a => '#' + a.map(x => x.toString(16).padStart(2, '0')).join('');
+  function palette(hex) {
+    const rgb = hexRgb(hex), [h, s, l] = rgbHsl(rgb[0], rgb[1], rgb[2]), cl = v => Math.max(.08, Math.min(.88, v));
+    return { ac: rgb, ac2: hslRgb(h, s, cl(Math.max(l + .18, .68))), acd: hslRgb(h, s, cl(l - .12)), ach: hslRgb(h, s, cl(l + .07)), ac3: hslRgb(h + 40, s, cl(l + .08)) };
+  }
+
+  /* --- замена «зашитых» акцентных цветов в CSS на переменные --- */
+  const SK = { '6d73e8': 'ac', d97757: 'ac', '9aa3ff': 'ac2', e8a58b: 'ac2', '5a60d1': 'acd', c4623f: 'acd', '7d83ee': 'ach', '7279ee': 'ach', e08566: 'ach', bc8cff: 'ac3' };
+  const RK = { '109,115,232': 'ac', '217,119,87': 'ac', '154,163,255': 'ac2', '232,165,139': 'ac2', '90,96,209': 'acd', '114,121,238': 'ach', '125,131,238': 'ach', '188,140,255': 'ac3' };
+  const reHex = /(?<!--ac:|--ac2:|--acd:)#(6d73e8|d97757|9aa3ff|e8a58b|5a60d1|c4623f|7d83ee|7279ee|e08566|bc8cff)(?:([0-9a-f]{2})(?![0-9a-f]))?(?![0-9a-f])/gi;
+  const reRgba = /rgba\(\s*(\d+)\s*,\s*(\d+)\s*,\s*(\d+)\s*,/gi;
+  function fixCss(t) {
+    return t
+      .replace(reHex, (m, k, a) => { const n = SK[k.toLowerCase()]; return a ? 'rgba(var(--' + n + 'r),' + (parseInt(a, 16) / 255).toFixed(2) + ')' : 'var(--' + n + ')'; })
+      .replace(reRgba, (m, r, g, b) => { const n = RK[r + ',' + g + ',' + b]; return n ? 'rgba(var(--' + n + 'r),' : m; });
+  }
+  let on = false;
+  const skip = el => el.id === 'thBase' || el.id === 'thAttr';
+  function fixEl(el) {
+    if (skip(el)) return;
+    if (!el._thD) { el._thO = el.textContent; el._thD = 1; }
+    el.textContent = fixCss(el._thO);
+  }
+  /* inline style="background:#6d73e8" не переписать — перекрываем атрибутными селекторами */
+  const ATTR = '[style*="background:#6d73e8"]{background:var(--ac)!important}[style*="border-color:#6d73e8"]{border-color:var(--ac)!important}'
+    + '[style^="color:#9aa3ff"],[style*=";color:#9aa3ff"],[style*=" color:#9aa3ff"]{color:var(--ac2)!important}[style*="border:1px dashed #9aa3ff"]{border-color:var(--ac2)!important}';
+  function apply() {
+    const v = (typeof state === 'object' && state && state.theme) || '';
+    const hex = !v ? '' : v[0] === '#' ? v : ((PRESETS.find(p => p[0] === v) || [])[2] || '');
+    const root = document.documentElement.style;
+    if (!/^#[0-9a-f]{6}$/i.test(hex)) {
+      if (!on) return;
+      on = false;
+      KEYS.forEach(k => { root.removeProperty('--' + k); root.removeProperty('--' + k + 'r'); });
+      ['--grad', '--grad-h', '--ring'].forEach(k => root.removeProperty(k));
+      document.querySelectorAll('style').forEach(el => { if (el._thD) el.textContent = el._thO; });
+      const a = $('thAttr'); if (a) a.remove();
+      return;
+    }
+    const p = palette(hex);
+    KEYS.forEach(k => { root.setProperty('--' + k, toHex(p[k])); root.setProperty('--' + k + 'r', p[k].join(',')); });
+    root.setProperty('--grad', 'linear-gradient(135deg,' + toHex(p.ac) + ',' + toHex(p.acd) + ')');
+    root.setProperty('--grad-h', 'linear-gradient(135deg,' + toHex(p.ach) + ',' + toHex(p.acd) + ')');
+    root.setProperty('--ring', '0 0 0 3px rgba(' + p.ac.join(',') + ',.2)');
+    if (!on) {
+      on = true;
+      document.querySelectorAll('style').forEach(fixEl);
+      if (!$('thAttr')) { const s = document.createElement('style'); s.id = 'thAttr'; s.textContent = ATTR; document.head.appendChild(s); }
+    }
+  }
+  /* стили, которые приложение добавит позже */
+  const mo = new MutationObserver(ms => { if (!on) return; for (const m of ms) for (const n of m.addedNodes) if (n.nodeName === 'STYLE') fixEl(n); });
+  mo.observe(document.head, { childList: true }); mo.observe(document.body, { childList: true });
+
+  /* --- окно «Тема оформления» --- */
+  function modal(id, title) {
+    let o = $(id);
+    if (!o) {
+      o = document.createElement('div'); o.className = 'overlay'; o.id = id;
+      o.innerHTML = '<div class="modal"><button class="btn-close-modal" data-x="1">✕</button><h2>' + title + '</h2><div class="mb"></div></div>';
+      o.addEventListener('click', e => { if (e.target === o || (e.target.dataset && e.target.dataset.x)) o.classList.remove('open'); });
+      document.body.appendChild(o);
+    }
+    try { closeDrawer(); } catch (_) {}
+    o.classList.add('open');
+    return o.querySelector('.mb');
+  }
+  function setTheme(v) { state.theme = v; try { save(); } catch (_) {} apply(); renderTheme(); }
+  function renderTheme() {
+    const b = $('thOverlay') && $('thOverlay').querySelector('.mb'); if (!b) return;
+    const cur = state.theme || '', custom = cur[0] === '#' ? cur : '#e0763a';
+    let h = '<div class="th-grid"><button class="th-sw' + (!cur ? ' on' : '') + '" data-t=""><i style="background:linear-gradient(135deg,#6d73e8,#d97757)"></i>Как раньше</button>';
+    for (const [k, n, c] of PRESETS) h += '<button class="th-sw' + (cur === k ? ' on' : '') + '" data-t="' + k + '"><i style="background:' + c + '"></i>' + n + '</button>';
+    h += '</div><div class="th-row"><input type="color" id="thCol" value="' + custom + '"><div style="flex:1">Свой цвет</div><button class="th-sw' + (cur[0] === '#' ? ' on' : '') + '" id="thColGo" style="padding:9px 14px">Применить</button></div>'
+      + '<div class="th-note">Цвет применяется ко всему интерфейсу: кнопки, свои сообщения, рамки, ссылки, заставка. Выбор запоминается.</div>';
+    b.innerHTML = h;
+    b.querySelectorAll('[data-t]').forEach(x => x.onclick = () => setTheme(x.dataset.t));
+    $('thColGo').onclick = () => setTheme($('thCol').value);
+    $('thCol').oninput = () => { state.theme = $('thCol').value; apply(); };
+  }
+  window.openTheme = function () { modal('thOverlay', '🎨 Тема оформления'); renderTheme(); };
+
+  /* --- обновление приложения: APK из последнего релиза GitHub --- */
+  const REPO = 'syosuq7/burmalda', BUILD = '__BUILD__', CUR = /^\d+$/.test(BUILD) ? +BUILD : 0;
+  async function latest() {
+    const r = await fetch('https://api.github.com/repos/' + REPO + '/releases/tags/latest', { headers: { Accept: 'application/vnd.github+json' } });
+    if (!r.ok) throw new Error(r.status === 404 ? 'релиза ещё нет — дождись конца сборки на GitHub (вкладка Actions)' : 'GitHub: ' + r.status);
+    const j = await r.json(), a = (j.assets || []).find(x => /\.apk$/i.test(x.name));
+    return { n: +((String(j.name || j.tag_name).match(/\d+/) || [0])[0]), url: a && a.browser_download_url, mb: a ? (a.size / 1048576).toFixed(1) : '', at: j.published_at || j.created_at || '' };
+  }
+  const esc = s => String(s).replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
+  async function renderUpd(check) {
+    const b = $('updOverlay') && $('updOverlay').querySelector('.mb'); if (!b) return;
+    let h = '<div style="font-size:14px;margin-bottom:6px">Установлено: <b>' + (CUR ? 'сборка ' + CUR : 'неизвестно (не из сборки GitHub)') + '</b></div><div id="updSt" class="th-note">' + (check ? '⏳ проверяю…' : '') + '</div><div id="updDl"></div>'
+      + '<button class="btn-ghost" id="updGo" style="width:100%">🔍 Проверить обновления</button>'
+      + '<div class="th-note">Скачается файл MultiLLM.apk. Открой его из уведомления загрузки и нажми «Обновить» — приложение не удаляется, чаты и ключи остаются. Если Android спросит про установку из неизвестных источников, разреши её для браузера.<br><br>Если установка пишет «конфликт» (так бывает один раз, когда старая версия подписана другим ключом) — сначала сохрани чаты (☁ Облако или «Экспорт»), удали старое приложение и поставь новое. Дальше обновления идут поверх.</div>';
+    b.innerHTML = h;
+    $('updGo').onclick = () => renderUpd(true);
+    if (!check) return;
+    try {
+      const u = await latest(), st = $('updSt'), dl = $('updDl');
+      localStorage.setItem('mm_updn', String(u.n));
+      const newer = u.n > CUR, d = u.at ? new Date(u.at).toLocaleString('ru-RU') : '';
+      st.innerHTML = newer ? '🆕 Последняя: <b>сборка ' + u.n + '</b>' + (d ? ' · ' + esc(d) : '') + (u.mb ? ' · ' + u.mb + ' МБ' : '') : '<span class="th-ok">✓ У тебя последняя версия (сборка ' + u.n + ')</span>';
+      if (u.url && (newer || !CUR)) dl.innerHTML = '<a class="th-dl" href="' + esc(u.url) + '" target="_blank" rel="noopener">⬇ Скачать и обновить</a>';
+      const btn = $('updBtn'); if (btn) btn.textContent = newer ? '🔄 Обновление приложения • новое!' : '🔄 Обновление приложения';
+    } catch (e) { $('updSt').textContent = '❌ ' + ((e && e.message) || e); }
+  }
+  window.openUpd = function () { modal('updOverlay', '🔄 Обновление приложения'); renderUpd(true); };
+  /* тихая проверка при запуске: не чаще раза в 6 часов */
+  setTimeout(async () => {
+    try {
+      if (!CUR) return;
+      const t = +localStorage.getItem('mm_updt') || 0; if (Date.now() - t < 6 * 36e5) return;
+      localStorage.setItem('mm_updt', String(Date.now()));
+      const u = await latest();
+      if (u.n > CUR) { const btn = $('updBtn'); if (btn) btn.textContent = '🔄 Обновление приложения • новое!'; toast('🔄 Вышло обновление (сборка ' + u.n + ') — ☰ → «Обновление приложения»'); }
+    } catch (_) {}
+  }, 9000);
+
+  window.thApply = apply;
+  apply();
+})();
+</script>
+
 </body>
 </html>
