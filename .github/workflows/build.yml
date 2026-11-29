@@ -26,6 +26,8 @@ jobs:
         run: |
           mkdir -p ~/.android
           if [ -n "$KS_SECRET" ]; then echo "$KS_SECRET" | base64 -d > ~/.android/debug.keystore; else base64 -d debug.keystore.b64 > ~/.android/debug.keystore; fi
+      - name: Print signing SHA-1 (add it to Firebase for Google sign-in)
+        run: keytool -list -v -keystore ~/.android/debug.keystore -alias androiddebugkey -storepass android 2>&1 | grep -iE "SHA1|SHA-1|error|exception" || echo "keytool could not read the keystore"
       - run: npm install --legacy-peer-deps
       - run: npx cap add android
       - name: Permissions
