@@ -433,6 +433,59 @@ body,.topbar,.input-area{background:var(--bg)}
 .chips{display:flex;flex-wrap:wrap;justify-content:center;gap:8px;margin-top:18px;max-width:440px}
 .chips button{display:inline-flex;align-items:center;gap:6px;min-height:40px;padding:0 14px;font-size:14px;color:#c9c4bb;background:var(--sf);border:1px solid var(--ln);border-radius:999px;cursor:pointer}
 .chips button:hover,.chips button:active{border-color:var(--ac);color:var(--tx);background:rgba(109,115,232,.12)}
+
+/* ===== v6: полировка — читаемость, глубина, safe-area, окна как bottom-sheet на телефоне ===== */
+:root{--r-sm:10px;--r-md:14px;--r-lg:20px;--ease:cubic-bezier(.2,.8,.2,1);--shadow-1:0 1px 2px rgba(0,0,0,.3),0 8px 24px -10px rgba(0,0,0,.55)}
+body{text-rendering:optimizeLegibility}
+
+/* верхняя панель: стекло + вернули отступ под вырез (v4 его затирал) */
+.topbar{position:relative;z-index:5;padding:calc(10px + var(--sat)) 16px 10px;background:rgba(25,24,22,.82);-webkit-backdrop-filter:saturate(1.4) blur(14px);backdrop-filter:saturate(1.4) blur(14px)}
+
+/* боковая панель: спокойный активный чат вместо сплошной заливки */
+.chat-item{border-radius:10px}
+.chat-item.active{background:rgba(109,115,232,.16);color:var(--tx);box-shadow:inset 2px 0 0 var(--ac)}
+.chat-item:hover{transform:none}
+
+/* сообщения */
+.msg.assistant{font-size:16px;line-height:1.75}
+.msg.user{box-shadow:var(--shadow-1)}
+.md p{margin-bottom:14px}
+.md blockquote{border-left:3px solid var(--ac);background:rgba(109,115,232,.07);padding:8px 14px;border-radius:0 var(--r-sm) var(--r-sm) 0;color:#bdb8ae}
+.md hr{border-top-color:var(--ln);margin:18px 0}
+.md th{background:var(--rs);font-weight:600}
+.md th,.md td{border-color:var(--ln)}
+.md tr:nth-child(even) td{background:rgba(255,255,255,.025)}
+
+/* код и кнопки действий: крупнее для пальца */
+.code{box-shadow:var(--shadow-1)}
+.code pre{font-size:13px;line-height:1.6;tab-size:2}
+.code-head{min-height:42px}
+.acts button,.code-btns button{min-height:36px}
+
+/* поле ввода: плавное затухание над ним, мягкая тень, скруглённые кнопки */
+.input-area{position:relative}
+.input-area::before{content:"";position:absolute;left:0;right:0;top:-24px;height:24px;background:linear-gradient(180deg,transparent,var(--bg));pointer-events:none}
+.input-row{border-radius:20px;padding:7px 7px 7px 10px;box-shadow:var(--shadow-1),0 14px 40px -14px rgba(0,0,0,.65)}
+.input-row textarea{line-height:1.45}
+.btn-round,.btn-send{border-radius:14px}
+.btn-send{width:40px;height:40px}
+
+/* приветствие */
+.greeting h1{background:linear-gradient(180deg,var(--tx),#b9b4aa);-webkit-background-clip:text;background-clip:text;-webkit-text-fill-color:transparent}
+.chips button{transition:transform .2s var(--ease),border-color .15s,background .15s,color .15s}
+.chips button:hover{transform:translateY(-2px)}
+
+/* телефон: окна выезжают снизу как bottom-sheet */
+@keyframes sheet{from{transform:translateY(48px);opacity:0}to{transform:none;opacity:1}}
+@media(max-width:600px){
+ .overlay:has(.modal){align-items:flex-end;padding:0}
+ .overlay:has(.modal) .modal{width:100%;max-height:92dvh;border-radius:22px 22px 0 0;border-bottom:0;padding:20px 16px calc(18px + var(--sab))}
+ .overlay.open:has(.modal) .modal{animation:sheet .3s var(--ease)}
+}
+
+@media(min-width:900px){
+ .topbar{padding:12px 24px}
+}
 </style>
 <style id="bootCss">
 #boot{position:fixed;inset:0;z-index:10000;display:flex;align-items:center;justify-content:center;padding:calc(24px + var(--sat)) 24px calc(24px + var(--sab));background:radial-gradient(120% 80% at 50% 0%,#23253a 0%,#151617 62%);color:#ececed;transition:opacity .45s ease,visibility .45s}
