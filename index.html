@@ -842,6 +842,149 @@ body .boot-ring{background:conic-gradient(from 0deg,#d97757,#e8a58b,rgba(232,165
   </div>
 </div>
 
+<!-- 🎓 Навыки (skills) -->
+<div class="overlay" id="skillOverlay">
+  <div class="modal">
+    <button class="btn-close-modal" onclick="closeSkills()">✕</button>
+    <h2>🎓 Навыки</h2>
+    <div id="skillBody"></div>
+  </div>
+</div>
+<script>
+/* 🎓 Навыки: свои инструкции «о чём и как писать код». Когда сообщение подходит по теме,
+   текст навыка подмешивается в системную инструкцию запроса (DeepSeek и любая другая модель). */
+(function(){
+  var MAX_USED = 3, MAX_CHARS = 8000, editing = null, lastToast = 0;
+  var STOP = {};
+  ['для','как','что','это','при','или','the','and','for','with','код','коды','писат','напиш','сдела','нужн','хочу','можно','надо','мне','есть','его','она','так','чтоб','чтобы','from','that','this','your'].forEach(function(w){ STOP[w] = 1; });
+  function E(s){ return String(s == null ? '' : s).replace(/[&<>"']/g, function(c){ return { '&':'&amp;', '<':'&lt;', '>':'&gt;', '"':'&quot;', "'":'&#39;' }[c]; }); }
+  function list(){ if (!Array.isArray(state.skills)) state.skills = []; return state.skills; }
+  function toks(s){
+    return String(s || '').toLowerCase().split(/[^a-zа-яё0-9_+#]+/i)
+      .filter(function(w){ return w.length >= 2; })
+      .map(function(w){ return w.length > 5 ? w.slice(0, 5) : w; })
+      .filter(function(w){ return !STOP[w]; });
+  }
+  function uniq(w, i, a){ return a.indexOf(w) === i; }
+
+  /* ---------- окно ---------- */
+  function render(){
+    var b = document.getElementById('skillBody'); if (!b) return;
+    var h = '';
+    if (editing) {
+      h += '<span class="lbl">Название / тема (например: «Minecraft Bedrock аддоны», «Android UI»)</span>';
+      h += '<div class="field"><input id="skName" value="' + E(editing.name) + '" placeholder="О чём этот навык" autocomplete="off"></div>';
+      h += '<span class="lbl">Ключевые слова через запятую (необязательно — иначе беру из названия и текста)</span>';
+      h += '<div class="field"><input id="skKw" value="' + E(editing.kw) + '" placeholder="minecraft, bedrock, аддон" autocomplete="off"></div>';
+      h += '<span class="lbl">Текст: о чём это и как правильно писать код</span>';
+      h += '<textarea id="skText" rows="10" placeholder="Например: пиши Bedrock-аддоны на JS (@minecraft/server), структура manifest.json, как называть файлы, какие ошибки не допускать…">' + E(editing.text) + '</textarea>';
+      h += '<label style="display:flex;gap:10px;align-items:center;font-size:14px;margin-top:10px"><input type="checkbox" id="skAlways" style="width:20px;height:20px;flex-shrink:0"' + (editing.always ? ' checked' : '') + '> Подключать всегда (не только по теме)</label>';
+      h += '<div class="row2"><button class="btn-sm" onclick="skSave()">💾 Сохранить</button><button class="btn-sm" style="background:#26282b" onclick="skCancel()">Отмена</button></div>';
+    } else {
+      var L = list(), on = L.filter(function(s){ return s.on !== false; }).length;
+      h += '<div style="font-size:13px;color:#93969b;line-height:1.5;margin-bottom:12px">Опиши тему и как по ней писать код. Когда твоё сообщение подходит по теме (название, ключевые слова, текст), навык сам добавляется в запрос к модели — DeepSeek и другие отвечают точнее. До ' + MAX_USED + ' навыков за раз.' + (L.length ? ' Включено: ' + on + ' из ' + L.length + '.' : '') + '</div>';
+      h += '<button class="tm-add" onclick="skAdd()">＋ Добавить навык</button>';
+      L.forEach(function(s){
+        var sub = s.always ? 'всегда' : (s.kw ? s.kw : String(s.text || '').replace(/\s+/g, ' ').slice(0, 60));
+        h += '<div class="pitem"><input type="checkbox"' + (s.on !== false ? ' checked' : '') + ' onchange="skToggle(\'' + s.id + '\',this.checked)">' +
+             '<div class="pn" onclick="skEdit(\'' + s.id + '\')"><b>' + E(s.name || 'Без названия') + '</b><small>' + E(sub) + '</small></div>' +
+             '<button class="mini off" onclick="skDel(\'' + s.id + '\')">🗑</button></div>';
+      });
+      if (!L.length) h += '<div style="font-size:13px;color:#93969b;text-align:center;padding:14px 0">Пока пусто. Нажми «Добавить навык».</div>';
+    }
+    b.innerHTML = h;
+  }
+  window.openSkills = function(){ editing = null; render(); document.getElementById('skillOverlay').classList.add('open'); try { if (typeof closeDrawer === 'function') closeDrawer(); } catch (e) {} };
+  window.closeSkills = function(){ document.getElementById('skillOverlay').classList.remove('open'); };
+  window.skAdd = function(){ editing = { id:null, name:'', kw:'', text:'', always:false }; render(); };
+  window.skEdit = function(id){ var s = list().find(function(x){ return x.id === id; }); if (s) { editing = { id:s.id, name:s.name || '', kw:s.kw || '', text:s.text || '', always:!!s.always }; render(); } };
+  window.skCancel = function(){ editing = null; render(); };
+  window.skToggle = function(id, v){ var s = list().find(function(x){ return x.id === id; }); if (s) { s.on = !!v; save(); render(); } };
+  window.skDel = function(id){ if (!confirm('Удалить навык?')) return; state.skills = list().filter(function(x){ return x.id !== id; }); save(); render(); };
+  window.skSave = function(){
+    var name = document.getElementById('skName').value.trim(), kw = document.getElementById('skKw').value.trim(), text = document.getElementById('skText').value.trim();
+    var always = document.getElementById('skAlways').checked;
+    if (!text) { if (typeof toast === 'function') toast('Напиши текст навыка'); return; }
+    if (!name) name = text.replace(/\s+/g, ' ').slice(0, 40);
+    var L = list();
+    if (editing && editing.id) { var s = L.find(function(x){ return x.id === editing.id; }); if (s) { s.name = name; s.kw = kw; s.text = text; s.always = always; } }
+    else L.push({ id:'sk' + Date.now().toString(36) + Math.random().toString(36).slice(2, 5), name:name, kw:kw, text:text, always:always, on:true });
+    save(); editing = null; render();
+    if (typeof toast === 'function') toast('✅ Навык сохранён');
+  };
+
+  /* ---------- подбор по теме ---------- */
+  function pick(userText){
+    var qs = {}; toks(userText).forEach(function(w){ qs[w] = 1; });
+    var out = [];
+    list().forEach(function(s){
+      if (s.on === false || !s.text) return;
+      if (s.always) { out.push({ s:s, sc:99 }); return; }
+      var hit = 0, bh = 0;
+      toks((s.kw || '') + ' ' + (s.name || '')).filter(uniq).forEach(function(w){ if (qs[w]) hit++; });
+      toks(s.text).filter(uniq).forEach(function(w){ if (qs[w]) bh++; });
+      if (hit >= 1 || bh >= 3) out.push({ s:s, sc:hit * 3 + bh });
+    });
+    out.sort(function(a, b){ return b.sc - a.sc; });
+    return out.slice(0, MAX_USED).map(function(x){ return x.s; });
+  }
+  function block(skills){
+    var t = '\n\n=== НАВЫКИ (инструкции пользователя по теме; следуй им при написании кода и в ответе) ===\n', n = t.length, used = [];
+    for (var i = 0; i < skills.length; i++) {
+      var part = '### ' + (skills[i].name || 'Навык') + '\n' + skills[i].text + '\n\n';
+      if (n + part.length > MAX_CHARS && used.length) break;
+      if (n + part.length > MAX_CHARS) part = part.slice(0, MAX_CHARS - n);
+      t += part; n += part.length; used.push(skills[i].name || 'Навык');
+    }
+    return { text:t, names:used };
+  }
+  function partsText(p){ return (p || []).map(function(x){ return (x && (x.text || '')) || ''; }).join(' '); }
+  function lastUserText(j){
+    var arr = [];
+    if (Array.isArray(j.messages)) j.messages.forEach(function(m){
+      if (m && m.role === 'user') arr.push(typeof m.content === 'string' ? m.content : (Array.isArray(m.content) ? partsText(m.content) : ''));
+    });
+    else if (Array.isArray(j.contents)) j.contents.forEach(function(m){ if (m && (m.role === 'user' || !m.role)) arr.push(partsText(m.parts)); });
+    return arr.slice(-2).join(' ');
+  }
+  function inject(j, add){
+    if (Array.isArray(j.messages)) {
+      if (typeof j.system === 'string') { j.system += add; return true; }
+      var m = j.messages.find(function(x){ return x && (x.role === 'system' || x.role === 'developer'); });
+      if (m) {
+        if (typeof m.content === 'string') m.content += add;
+        else if (Array.isArray(m.content)) m.content.push({ type:'text', text:add });
+        else m.content = add;
+      } else j.messages.unshift({ role:'system', content:add.trim() });
+      return true;
+    }
+    if (Array.isArray(j.contents)) {
+      var key = j.system_instruction ? 'system_instruction' : 'systemInstruction', si = j[key];
+      if (si && Array.isArray(si.parts)) si.parts.push({ text:add }); else j[key] = { parts:[{ text:add.trim() }] };
+      return true;
+    }
+    return false;
+  }
+  var origFetch = window.fetch;
+  window.fetch = function(input, init){
+    try {
+      if (init && typeof init.body === 'string' && /post/i.test(init.method || '') && list().some(function(s){ return s.on !== false && s.text; }) &&
+          (init.body.indexOf('"messages"') > -1 || init.body.indexOf('"contents"') > -1)) {
+        var j = JSON.parse(init.body), sel = pick(lastUserText(j));
+        if (sel.length) {
+          var bl = block(sel);
+          if (inject(j, bl.text)) {
+            init = Object.assign({}, init, { body:JSON.stringify(j) });
+            if (typeof toast === 'function' && Date.now() - lastToast > 5000) { lastToast = Date.now(); toast('🎓 Навыки: ' + bl.names.join(', ')); }
+          }
+        }
+      }
+    } catch (e) {}
+    return origFetch.call(this, input, init);
+  };
+})();
+</script>
+
 <!-- 🧠 Память моделей -->
 <div class="overlay" id="memOverlay">
   <div class="modal">
