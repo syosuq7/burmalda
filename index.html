@@ -486,6 +486,92 @@ body{text-rendering:optimizeLegibility}
 @media(min-width:900px){
  .topbar{padding:12px 24px}
 }
+
+/* ===== v7: «как Claude» — тёплые нейтрали, serif в ответах, терракотовый акцент, тонкие границы, меньше «картона» ===== */
+:root{--bg:#262624;--sf:#1f1e1d;--rs:#30302e;--ln:rgba(222,220,209,.14);--tx:#faf9f5;--mu:#9c9a92;--ac:#d97757;--ac2:#e8a58b;--acd:#c4623f;--grad:linear-gradient(135deg,#d97757,#c4623f);--grad-h:linear-gradient(135deg,#e08566,#c4623f);--ring:0 0 0 3px rgba(217,119,87,.2);--col:720px;--serif:ui-serif,"Tiempos Text",Georgia,Cambria,"Times New Roman",serif;--sans:ui-sans-serif,system-ui,-apple-system,"Segoe UI",Roboto,sans-serif}
+body,.input-area{background:var(--bg)}
+::selection{background:rgba(217,119,87,.35)}
+textarea,input{caret-color:var(--ac)}
+:focus-visible{outline-color:var(--ac2)}
+::-webkit-scrollbar-thumb:hover{background:rgba(217,119,87,.5);background-clip:content-box}
+
+/* боковая панель */
+.sidebar{background:var(--sf);border-right:.5px solid var(--ln)}
+.sidebar-top{border-bottom:0}
+.sidebar-bottom{border-top:.5px solid var(--ln)}
+.logo{font-family:var(--serif);font-size:20px;font-weight:500;letter-spacing:-.01em}
+.logo .b{stroke:var(--ac)}
+.btn-new{height:40px;background:var(--rs);border:.5px solid var(--ln);border-radius:10px;color:var(--tx);box-shadow:none;font-weight:500}
+.btn-new:hover,.btn-new:active{background:#3a3a37}
+.btn-new .ico{color:var(--ac)}
+.chat-list h3,.chat-grp{color:var(--mu);text-transform:none;letter-spacing:0;font-size:12px;font-weight:500}
+.chat-item{color:#c2c0b6;border-radius:10px}
+.chat-item:hover{background:rgba(255,255,255,.05);color:var(--tx)}
+.chat-item.active{background:var(--rs);color:var(--tx);box-shadow:none}
+.sidebar-bottom .btn-ghost:hover{background:rgba(255,255,255,.05)}
+.sidebar-bottom .btn-ghost.on,.sidebar-bottom .btn-ghost.active{background:rgba(217,119,87,.12);color:var(--ac2)}
+.chat-q:focus{border-color:var(--ac)}
+
+/* верх и чипы проектов */
+.topbar{border-bottom:0;background:rgba(38,38,36,.85)}
+.topbar input{font-family:var(--serif);font-size:16px;font-weight:500}
+.tag-filter,.model-select{background:var(--rs);border:.5px solid var(--ln)}
+.projbar .pb{border:.5px solid var(--ln);color:#c2c0b6;background:transparent}
+.projbar .pb:hover{background:rgba(255,255,255,.05);color:var(--tx)}
+.projbar .pb.on{border-color:rgba(217,119,87,.55);background:rgba(217,119,87,.12);color:var(--ac2)}
+.pcur{background:rgba(217,119,87,.1);border-color:rgba(217,119,87,.45);color:var(--ac2)}
+
+/* сообщения: ответ — serif без пузыря, ваш текст — sans в тонкой карточке */
+.messages{gap:26px;padding:24px max(16px,calc((100% - var(--col))/2)) 28px}
+.msg.user{background:var(--sf);border:.5px solid var(--ln);box-shadow:none;border-radius:18px;font-family:var(--sans);font-size:16px}
+.msg.assistant{font-family:var(--serif);font-size:17px;line-height:1.7;letter-spacing:0;color:var(--tx)}
+.msg .meta,.acts,.code,.think-box,.msg.tool,.msg.check,.msg.error{font-family:var(--sans)}
+.msg.assistant.live{border-color:transparent;box-shadow:none}
+.md .h{font-family:var(--serif)}
+.md a{color:var(--ac2);text-decoration-color:rgba(232,165,139,.4)}
+.md blockquote{border-left-color:var(--ac);background:none;padding:2px 14px;border-radius:0}
+.msg code.ic{background:rgba(255,255,255,.07);font-size:.85em}
+.msg .meta .tag{background:rgba(255,255,255,.06)}
+.typing i{background:var(--ac2)}
+.cursor{background:var(--ac);box-shadow:none}
+
+/* код и «думаю» — без тяжёлых рамок */
+.code{background:var(--sf);border:.5px solid var(--ln);box-shadow:none}
+.code-head{background:transparent;border-bottom:0;padding-top:6px}
+.code-head>span:first-child{color:var(--mu);letter-spacing:0}
+.code pre{padding-top:2px}
+.code-btns button.play,.code-btns button.play:hover{background:var(--ac);color:#fff}
+.think-box{background:transparent;border:.5px solid var(--ln)}
+.think-body{border-top-color:var(--ln)}
+
+/* поле ввода как в Claude: крупная светлая карточка */
+.input-area{padding:6px 14px calc(14px + var(--sab))}
+.input-area::before{background:linear-gradient(180deg,transparent,var(--bg))}
+.input-row{background:var(--rs);border:.5px solid var(--ln);border-radius:24px;padding:8px 8px 8px 12px;box-shadow:0 4px 24px rgba(0,0,0,.28)}
+.input-row:focus-within{border-color:rgba(222,220,209,.3);box-shadow:0 4px 24px rgba(0,0,0,.28),0 0 0 3px rgba(222,220,209,.06)}
+.btn-send{background:var(--ac);box-shadow:none;border-radius:12px;width:36px;height:36px}
+.btn-send:hover{background:#e08566}
+.btn-send:disabled,.btn-send:disabled:hover{background:rgba(217,119,87,.35);color:rgba(255,255,255,.6)}
+
+/* окна */
+.modal{background:#2b2b29;border:.5px solid var(--ln);border-radius:20px;box-shadow:0 24px 80px rgba(0,0,0,.55)}
+.modal input,.modal select,.modal textarea,#memArea{background:var(--sf)!important;border:.5px solid var(--ln)}
+.modal input:focus,.modal textarea:focus,.modal select:focus{background:var(--sf)!important;border-color:var(--ac)!important;box-shadow:var(--ring)}
+.modal .btn-sm:not([style*="background"]){background:var(--ac);box-shadow:none}
+.tm-card,.pitem,.rk-row{background:var(--bg);border:.5px solid var(--ln)}
+.pitem.cur{border-color:var(--ac)}
+.rk-row .sc{color:var(--ac2)}
+
+/* приветствие */
+.greeting h1{font-family:var(--serif);font-weight:400;background:none;-webkit-background-clip:border-box;background-clip:border-box;-webkit-text-fill-color:currentColor;color:var(--tx)}
+.placeholder .big{background:var(--ac);filter:none}
+.chips button{background:transparent;border:.5px solid var(--ln);color:#c2c0b6}
+.chips button:hover,.chips button:active{border-color:var(--ac);background:rgba(217,119,87,.1);color:var(--tx);transform:none}
+
+/* экран загрузки */
+body #boot{background:radial-gradient(120% 80% at 50% 0%,#38342f 0%,#262624 62%)}
+body .boot-logo{background:linear-gradient(90deg,#e8a58b,#d97757);-webkit-background-clip:text;background-clip:text}
+body .boot-ring{background:conic-gradient(from 0deg,#d97757,#e8a58b,rgba(232,165,139,0) 72%)}
 </style>
 <style id="bootCss">
 #boot{position:fixed;inset:0;z-index:10000;display:flex;align-items:center;justify-content:center;padding:calc(24px + var(--sat)) 24px calc(24px + var(--sab));background:radial-gradient(120% 80% at 50% 0%,#23253a 0%,#151617 62%);color:#ececed;transition:opacity .45s ease,visibility .45s}
