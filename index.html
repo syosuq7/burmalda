@@ -2661,7 +2661,7 @@ const GC_FORM = { 'Content-Type': 'application/x-www-form-urlencoded' }, GC_JSON
 let gcBusy = false, gcTimer = 0, gcMsg = '', gcErr = '', gcAuth = null, gcInSave = false, gcSeq = 0;
 const gcForm = o => new URLSearchParams(o).toString();
 async function gcJson(url, opt) {
-  const r = await fetch(url, opt), t = await r.text();
+  let r, t; for (let i = 0; ; i++) { try { r = await fetch(url, opt); t = await r.text(); break; } catch (e) { if (i >= 3) throw e; await new Promise(ok => setTimeout(ok, 1500 * (i + 1))); } }
   let j = null; try { j = t ? JSON.parse(t) : null; } catch (_) {}
   return { ok: r.ok, status: r.status, j, t };
 }
