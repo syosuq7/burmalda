@@ -2630,12 +2630,12 @@ function emoMark(t) {   // тег → маркер … (с «>» — те�
   const out = t.replace(EMO_RE, (m, code, key, off) => {
     if (code) return m;
     const i = emoKey(key); if (i < 0 || !mascotOn()) return '';
-    return '' + (off <= lead ? '>' : '') + i + '';
+    return '' + (off <= lead ? 's' : '') + i + '';
   });
   return out.replace(/\[e(?:m(?:o(?::[a-z_ ]*)?)?)?$/i, '');   // недописанный тег во время потока не показываем
 }
 function emoHtml(h) {
-  return h.indexOf('') < 0 ? h : h.replace(/(>?)(\d+)/g, (m, st, i) => {
+  return h.indexOf('') < 0 ? h : h.replace(/(s?)(\d+)/g, (m, st, i) => {
     i = +i; return `<span class="emo${st ? ' st' : ''}" title="${EMO[i][0]}" style="background-position:${(i % 8) * 100 / 7}% ${((i / 8) | 0) * 100 / 3}%"></span>`;
   });
 }
