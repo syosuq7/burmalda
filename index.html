@@ -2651,6 +2651,174 @@ function emoProto() {
 try { const cc = document.getElementById('crossChat'), lb = cc && cc.closest('label'); if (lb) lb.insertAdjacentHTML('beforebegin', '<label style="display:flex;gap:8px;align-items:center;font-size:14px;margin-bottom:10px"><input type="checkbox" id="mascotOn" onchange="state.mascot=this.checked;save();renderChat(true)"> 🐺 Маскот: эмоции в ответах<br><small style="color:#93969b">ИИ сам выбирает эмоцию стикером. Нужен файл mascot.webp рядом с index.html.</small></label>'); } catch (_) {}
 { const om = openMemory; openMemory = () => { om(); const c = document.getElementById('mascotOn'); if (c) c.checked = state.mascot !== false; }; }
 
+/* ===== Облако: вход через Google (device flow) + синхронизация чатов в Firebase Realtime Database по REST ===== */
+const gcCfg = () => { try { return JSON.parse(localStorage.getItem('mm_gcfg') || '{}'); } catch (_) { return {}; } };
+const gcSes = () => { try { return JSON.parse(localStorage.getItem('mm_gses') || 'null'); } catch (_) { return null; } };
+const gcSetSes = o => { try { if (o) localStorage.setItem('mm_gses', JSON.stringify(o)); else localStorage.removeItem('mm_gses'); } catch (_) {} };
+const gcSeenAll = () => { try { return JSON.parse(localStorage.getItem('mm_gseen') || '{}'); } catch (_) { return {}; } };
+const gcDbUrl = () => String(gcCfg().db || (typeof FB !== 'undefined' ? FB : '')).trim().replace(/\/+$/, '');
+const GC_FORM = { 'Content-Type': 'application/x-www-form-urlencoded' }, GC_JSON = { 'Content-Type': 'application/json' };
+let gcBusy = false, gcTimer = 0, gcMsg = '', gcErr = '', gcAuth = null, gcInSave = false, gcSeq = 0;
+const gcForm = o => new URLSearchParams(o).toString();
+async function gcJson(url, opt) {
+  const r = await fetch(url, opt), t = await r.text();
+  let j = null; try { j = t ? JSON.parse(t) : null; } catch (_) {}
+  return { ok: r.ok, status: r.status, j, t };
+}
+/* --- вход: код устройства Google → id_token → сессия Firebase --- */
+async function gcLogin() {
+  const c = gcCfg();
+  if (!c.key || !c.cid || !c.sec) throw new Error('заполни Web API Key, Client ID и Client secret');
+  const me = gcAuth = { wait: true, stop: false };
+  gcRender();
+  const r = await gcJson('https://oauth2.googleapis.com/device/code', { method: 'POST', headers: GC_FORM, body: gcForm({ client_id: c.cid, scope: 'openid email profile' }) });
+  if (!r.ok || !r.j || !r.j.device_code) throw new Error('Google: ' + ((r.j && (r.j.error_description || r.j.error)) || r.status) + (r.status === 401 || r.status === 400 ? ' (проверь Client ID: тип «Устройства с ограниченным вводом»)' : ''));
+  const d = r.j;
+  Object.assign(me, { wait: false, code: d.user_code, url: d.verification_url || d.verification_uri || 'https://www.google.com/device', iv: (d.interval || 5) * 1000, until: Date.now() + (d.expires_in || 1800) * 1000 });
+  gcRender();
+  while (!me.stop && Date.now() < me.until) {
+    await new Promise(ok => setTimeout(ok, me.iv));
+    if (me.stop) break;
+    const t = await gcJson('https://oauth2.googleapis.com/token', { method: 'POST', headers: GC_FORM, body: gcForm({ client_id: c.cid, client_secret: c.sec, device_code: d.device_code, grant_type: 'urn:ietf:params:oauth:grant-type:device_code' }) });
+    if (t.ok && t.j && t.j.id_token) {
+      const x = await gcJson('https://identitytoolkit.googleapis.com/v1/accounts:signInWithIdp?key=' + encodeURIComponent(c.key), { method: 'POST', headers: GC_JSON, body: JSON.stringify({ postBody: 'id_token=' + t.j.id_token + '&providerId=google.com', requestUri: 'http://localhost', returnIdpCredential: true, returnSecureToken: true }) });
+      if (!x.ok || !x.j || !x.j.idToken) {
+        const m = (x.j && x.j.error && x.j.error.message) || x.status;
+        throw new Error('Firebase: ' + m + (/INVALID_IDP|audience|aud/i.test(String(m)) ? ' — добавь этот Client ID в «Safelist client IDs» у провайдера Google (Firebase → Authentication → Sign-in method → Google)' : /API_KEY|referer/i.test(String(m)) ? ' — проверь Web API Key и его ограничения' : ''));
+      }
+      gcSetSes({ uid: x.j.localId, email: x.j.email || '', rt: x.j.refreshToken, it: x.j.idToken, exp: Date.now() + (+x.j.expiresIn || 3600) * 1000 - 60000 });
+      return;
+    }
+    const er = t.j && t.j.error;
+    if (er === 'authorization_pending') continue;
+    if (er === 'slow_down') { me.iv += 5000; continue; }
+    throw new Error('Google: ' + ((t.j && (t.j.error_description || er)) || t.status));
+  }
+  throw new Error(me.stop ? 'вход отменён' : 'код устарел — нажми «Войти» ещё раз');
+}
+async function gcToken() {
+  const s = gcSes(); if (!s) throw new Error('не выполнен вход');
+  if (s.it && Date.now() < s.exp) return s;
+  const r = await gcJson('https://securetoken.googleapis.com/v1/token?key=' + encodeURIComponent(gcCfg().key || ''), { method: 'POST', headers: GC_FORM, body: gcForm({ grant_type: 'refresh_token', refresh_token: s.rt }) });
+  if (!r.ok || !r.j || !r.j.id_token) throw new Error('сессия не обновилась, войди заново (' + ((r.j && r.j.error && r.j.error.message) || r.status) + ')');
+  s.it = r.j.id_token; s.rt = r.j.refresh_token || s.rt; s.exp = Date.now() + (+r.j.expires_in || 3600) * 1000 - 60000; gcSetSes(s);
+  return s;
+}
+async function gcDb(method, path, body) {
+  const s = await gcToken(), has = body !== undefined;
+  const r = await gcJson(gcDbUrl() + '/users/' + encodeURIComponent(s.uid) + path + '.json?auth=' + encodeURIComponent(s.it), { method, headers: has ? GC_JSON : undefined, body: has ? JSON.stringify(body) : undefined });
+  if (!r.ok) throw new Error('БД ' + r.status + ': ' + ((r.j && r.j.error) || String(r.t).slice(0, 120)) + (r.status === 401 || r.status === 403 ? ' — проверь правила Realtime Database' : ''));
+  return r.j;
+}
+/* --- сериализация и хэш: тяжёлое (скриншоты, картинки) в облако не уходит --- */
+const GC_SKIP = { _tick: 1, _to: 1 };
+function gcSer(c) { return JSON.stringify(c, (k, v) => GC_SKIP[k] ? undefined : ((k === 'shot' || k === 'dataUrl') && typeof v === 'string' ? '' : v)); }
+function gcHash(s) {
+  let h1 = 0xdeadbeef, h2 = 0x41c6ce57;
+  for (let i = 0; i < s.length; i++) { const ch = s.charCodeAt(i); h1 = Math.imul(h1 ^ ch, 2654435761); h2 = Math.imul(h2 ^ ch, 1597334677); }
+  h1 = Math.imul(h1 ^ (h1 >>> 16), 2246822507) ^ Math.imul(h2 ^ (h2 >>> 13), 3266489909);
+  h2 = Math.imul(h2 ^ (h2 >>> 16), 2246822507) ^ Math.imul(h1 ^ (h1 >>> 13), 3266489909);
+  return (4294967296 * (2097151 & h2) + (h1 >>> 0)).toString(36) + '.' + s.length.toString(36);
+}
+function gcInsert(o) { let i = state.chats.findIndex(x => +x.id < +o.id); if (i < 0) i = state.chats.length; state.chats.splice(i, 0, o); }
+/* --- синхронизация: список в /idx (хэш, число сообщений), сами чаты строкой в /chats --- */
+async function gcSync(manual) {
+  if (gcBusy || !gcSes()) return;
+  let bz = false; try { bz = !!busy; } catch (_) {}
+  if (bz) { gcLater(5000); return; }
+  gcBusy = true; gcErr = ''; gcMsg = '⏳ синхронизация…'; gcRender();
+  const all = gcSeenAll(), st = { up: 0, down: 0, del: 0, cp: 0, fail: [] };
+  let seen = {}, uid = '', touched = false;
+  try {
+    const s = await gcToken(); uid = s.uid; seen = all[uid] || {};
+    const idx = (await gcDb('GET', '/idx')) || {};
+    if (!state.chats.length) for (const k of Object.keys(seen)) delete seen[k];   // локально пусто (чистка данных?) — не удаляем облако, а забираем из него
+    const byId = new Map(state.chats.map(c => [String(c.id), c])), gone = new Set();
+    const guard = async (cid, fn) => { try { await fn(); } catch (e) { st.fail.push(cid + ': ' + ((e && e.message) || e)); } };
+    const pull = async cid => { const t = await gcDb('GET', '/chats/' + cid); if (typeof t !== 'string') throw new Error('в облаке нет данных чата'); const o = JSON.parse(t); if (!o || !Array.isArray(o.messages)) throw new Error('битый чат в облаке'); return o; };
+    const push = async (cid, c, json, h) => {
+      if (json.length > 8e6) throw new Error('чат слишком большой для облака');
+      await gcDb('PUT', '/chats/' + cid, json);
+      await gcDb('PUT', '/idx/' + cid, { upd: Date.now(), h, n: c.messages.length, t: String(c.title || '').slice(0, 80) });
+      seen[cid] = { h, rh: h }; st.up++;
+    };
+    const apply = async (cid, rem, c) => {
+      const o = await pull(cid); if (c) { o.id = c.id; state.chats[state.chats.indexOf(c)] = o; } else gcInsert(o);
+      seen[cid] = { h: gcHash(gcSer(o)), rh: rem.h }; st.down++; touched = true;
+    };
+    const copyOf = o => { const k = JSON.parse(gcSer(o)); k.id = Date.now() + (++gcSeq); k.title = (k.title || 'Чат') + ' · копия'; gcInsert(k); st.cp++; touched = true; };
+    // 1) чаты, которые есть на этом устройстве
+    for (const [cid, c] of byId) await guard(cid, async () => {
+      const json = gcSer(c), h = gcHash(json), rec = seen[cid] && !seen[cid].del ? seen[cid] : null, rem = idx[cid];
+      if (!rem) return push(cid, c, json, h);
+      if (rem.h === h) { seen[cid] = { h, rh: h }; return; }
+      const lc = !rec || rec.h !== h, rc = !rec || rem.h !== rec.rh;
+      if (!lc && rc) {
+        if (rem.del) { state.chats = state.chats.filter(x => x !== c); seen[cid] = { h: '', rh: 'del', del: true }; st.del++; touched = true; }
+        else await apply(cid, rem, c);
+        return;
+      }
+      if (lc && !rc) return push(cid, c, json, h);
+      const localWins = !!rem.del || !(rem.n > c.messages.length);   // изменили с двух сторон: побеждает версия с большим числом сообщений, проигравшая остаётся копией
+      if (localWins) { if (rec && !rem.del) copyOf(await pull(cid)); await push(cid, c, json, h); }
+      else { if (rec) copyOf(c); await apply(cid, rem, c); }
+    });
+    // 2) чаты, удалённые на этом устройстве
+    for (const cid of Object.keys(seen)) if (!byId.has(cid) && !seen[cid].del) await guard(cid, async () => {
+      await gcDb('DELETE', '/chats/' + cid);
+      await gcDb('PUT', '/idx/' + cid, { upd: Date.now(), del: true, h: 'del', n: 0 });
+      seen[cid] = { h: '', rh: 'del', del: true }; gone.add(cid); st.del++;
+    });
+    // 3) чаты, которых здесь нет, а в облаке есть (с другого устройства)
+    for (const [cid, rem] of Object.entries(idx)) if (!byId.has(cid) && !gone.has(cid)) await guard(cid, async () => {
+      if (rem.del) { seen[cid] = { h: '', rh: 'del', del: true }; return; }
+      await apply(cid, rem, null);
+    });
+    if (!state.chats.length) { gcInSave = true; try { newChat(); } finally { gcInSave = false; } }
+    if (!activeChat()) state.activeId = state.chats[0] ? state.chats[0].id : null;
+    if (touched) { gcInSave = true; try { save(); renderAll(); } finally { gcInSave = false; } }
+    const n = new Date(), p = v => String(v).padStart(2, '0');
+    gcMsg = '✓ ' + p(n.getHours()) + ':' + p(n.getMinutes()) + ' · отправлено ' + st.up + ', получено ' + st.down + ', удалено ' + st.del + (st.cp ? ', копий ' + st.cp : '') + ' · чатов: ' + state.chats.length;
+    if (st.fail.length) gcErr = 'Не синхронизировалось: ' + st.fail.slice(0, 3).join('; ');
+    if (st.cp) gcLater(1500);
+  } catch (e) { gcErr = (e && e.message) || String(e); gcMsg = ''; }
+  finally {
+    if (uid) { all[uid] = seen; try { localStorage.setItem('mm_gseen', JSON.stringify(all)); } catch (_) {} }
+    gcBusy = false; gcRender();
+  }
+}
+function gcLater(ms) { if (!gcSes() || gcCfg().auto === false) return; clearTimeout(gcTimer); gcTimer = setTimeout(() => gcSync(), ms || 8000); }
+{ const s0 = save; save = function () { const r = s0.apply(this, arguments); if (!gcInSave) gcLater(); return r; }; }
+document.addEventListener('visibilitychange', () => { if (!gcSes()) return; if (document.visibilityState === 'hidden') { clearTimeout(gcTimer); gcSync(); } else gcLater(1500); });
+setTimeout(() => { if (gcSes()) gcSync(); }, 3500);
+/* --- окно «Облако» --- */
+function gcStart() {
+  const v = id => (($(id) || {}).value || '').trim(), c = gcCfg();
+  try { localStorage.setItem('mm_gcfg', JSON.stringify({ key: v('gcKey'), cid: v('gcCid'), sec: v('gcSec'), db: v('gcDb'), auto: c.auto })); } catch (_) {}
+  gcErr = '';
+  gcLogin().then(() => { gcAuth = null; gcRender(); gcSync(true); }).catch(e => { gcAuth = null; gcErr = (e && e.message) || String(e); gcRender(); });
+}
+function gcCancel() { if (gcAuth) gcAuth.stop = true; gcAuth = null; gcRender(); }
+function gcLogout() { if (gcAuth) gcAuth.stop = true; gcAuth = null; gcSetSes(null); gcMsg = ''; gcErr = ''; clearTimeout(gcTimer); gcRender(); }
+function gcSetAuto(on) { const c = gcCfg(); c.auto = !!on; try { localStorage.setItem('mm_gcfg', JSON.stringify(c)); } catch (_) {} }
+function gcClose() { const o = $('gcOverlay'); if (o) o.classList.remove('open'); }
+function openGCloud() {
+  try { closeDrawer(); } catch (_) {}
+  if (!$('gcOverlay')) { const d = document.createElement('div'); d.className = 'overlay'; d.id = 'gcOverlay'; d.innerHTML = '<div class="modal"><button class="btn-close-modal" onclick="gcClose()">✕</button><h2>☁ Облако: аккаунт Google</h2><div id="gcBody"></div></div>'; document.body.appendChild(d); }
+  $('gcOverlay').classList.add('open'); gcRender();
+}
+function gcRender() {
+  const b = $('gcBody'); if (!b) return;
+  const c = gcCfg(), s = gcSes(), I = 'width:100%;padding:11px 12px;border-radius:10px;border:1px solid #34363a;background:#151617;color:#ececed;font-size:15px;margin-bottom:8px', N = 'font-size:12px;color:#93969b;line-height:1.5;margin:8px 0';
+  let h = gcErr ? `<div style="background:#3d1d1f;color:#ff8a8a;border-radius:10px;padding:10px;font-size:13px;margin-bottom:10px;word-break:break-word">❌ ${esc(gcErr)}</div>` : '';
+  if (gcAuth && gcAuth.wait) h += '<div style="font-size:14px">⏳ Запрашиваю код у Google…</div>';
+  else if (gcAuth) h += `<div style="font-size:14px;line-height:1.5">1. Открой страницу и войди в нужный Google-аккаунт:<br><a href="${esc(gcAuth.url)}" target="_blank" rel="noopener" style="color:#9aa3ff;font-size:16px;font-weight:600">${esc(gcAuth.url)}</a><br>2. Введи код:</div><div style="font-size:30px;font-weight:700;letter-spacing:3px;text-align:center;margin:12px 0;color:#9aa3ff">${esc(gcAuth.code)}</div><div style="display:flex;gap:8px;flex-wrap:wrap"><button class="btn-sm" onclick="copyText('${esc(gcAuth.code)}', this)">⧉ Скопировать код</button><button class="btn-sm" style="background:#26282b" onclick="gcCancel()">Отмена</button></div><div style="${N}">Подтверди доступ и вернись в приложение — вход завершится сам (⏳ ждём подтверждения).</div>`;
+  else if (s) h += `<div style="font-size:14px;margin-bottom:6px">Вход выполнен: <b>${esc(s.email || s.uid)}</b></div><div style="${N}">${esc(gcMsg || 'Ещё не синхронизировали.')}</div><label style="display:flex;gap:8px;align-items:center;font-size:14px;margin:10px 0"><input type="checkbox" ${c.auto === false ? '' : 'checked'} onchange="gcSetAuto(this.checked)"> Автосинхронизация (после изменений и при сворачивании)</label><div style="display:flex;gap:8px;flex-wrap:wrap"><button class="btn-sm" onclick="gcSync(true)"${gcBusy ? ' disabled' : ''}>🔄 Синхронизировать сейчас</button><button class="btn-sm" style="background:#26282b" onclick="gcLogout()">Выйти</button></div><div style="${N}">Чаты хранятся в твоём Firebase отдельно для каждого аккаунта. Картинки и скриншоты в облако не уходят, файлы проектов не синхронизируются.</div>`;
+  else h += `<div style="${N}">Вход как на ТВ: приложение покажет код, ты вводишь его на google.com/device. Данные берутся из твоего проекта Firebase.</div><input id="gcKey" style="${I}" placeholder="Web API Key (Firebase → Настройки проекта)" value="${esc(c.key || '')}"><input id="gcCid" style="${I}" placeholder="OAuth Client ID (тип «Устройства с ограниченным вводом»)" value="${esc(c.cid || '')}"><input id="gcSec" style="${I}" placeholder="Client secret" value="${esc(c.sec || '')}"><input id="gcDb" style="${I}" placeholder="URL Realtime Database (по умолчанию ${esc(typeof FB !== 'undefined' ? FB : '')})" value="${esc(c.db || '')}"><button class="btn-sm" onclick="gcStart()">Войти через Google</button>`;
+  b.innerHTML = h;
+}
+{ const row = document.querySelector('button[onclick="cloudPush()"]'); if (row && row.parentElement) row.parentElement.insertAdjacentHTML('afterend', '<button class="btn-ghost" style="width:100%;margin-top:8px" onclick="openGCloud()">☁ Облако: аккаунт Google</button>'); }
+
 /* ===== плавный вывод ответа: текст «доезжает» до пришедшего с адаптивной скоростью, а не прыгает кусками ===== */
 const REV = new WeakMap();   // сообщение → { n: сколько символов уже показано, f: дробный остаток }
 let revRAF = 0, revLast = 0, revRender = 0, revDirty = false;
