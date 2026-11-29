@@ -2595,6 +2595,62 @@ function playCode(i) {
 function reloadPreview() { const f = $('prevFrame'); f.srcdoc = ''; setTimeout(() => { f.srcdoc = injectScript(prevDoc, SHIM_TAG); }, 30); }
 function closePreview() { $('prevOverlay').classList.remove('open'); $('prevFrame').srcdoc = ''; }
 
+/* ===== Маскот: эмоцию выбирает сама модель тегом [emo:ключ]; картинки — атлас mascot.webp (8×4 ячеек) рядом с index.html ===== */
+const EMO = [
+  ['idle', 'стоит спокойно, обычный нейтральный вид'], ['calm', 'спокоен, ровное настроение'],
+  ['shy', 'смущён, прячет глаза за чёлкой'], ['side', 'косится, сомневается, подозревает'],
+  ['confused', 'не понял, растерян («?»)'], ['surprised', 'удивлён, осенило («!»)'],
+  ['happy', 'радуется, смеётся, всё получилось'], ['angry', 'злится, раздражён, возмущён'],
+  ['sad', 'грустит, плачет, жаль, сочувствует'], ['blush', 'краснеет, польщён, неловко'],
+  ['sleepy', 'сонный, устал'], ['sleep', 'спит, скучно'],
+  ['peek', 'осторожно выглядывает, любопытствует'], ['hide', 'закрыл лицо лапами, стыдно за ошибку'],
+  ['away', 'отвернулся, обиделся'], ['focus', 'сосредоточен, серьёзно работает'],
+  ['stress', 'запутался, всё сложно, перегруз'], ['pout', 'надулся, недоволен, хмыкает'],
+  ['think', 'думает, прикидывает варианты'], ['idea', 'нашёл идею, придумал решение'],
+  ['gloom', 'мрачный, вымотан, «ну такое»'], ['love', 'любит, благодарит, тепло'],
+  ['proud', 'гордится, победа'], ['shout', 'кричит, срочно, восклицает'],
+  ['rush', 'рвётся в бой, энтузиазм, спешит'], ['plead', 'просит, умоляет, виноватый взгляд'],
+  ['fail', 'провал, ошибка, всё упало'], ['tremble', 'дрожит, страшно, тревога'],
+  ['freeze', 'замер в шоке, ужас']
+];
+const EMO_ALIAS = { joy:'happy', smile:'happy', glad:'happy', laugh:'happy', cry:'sad', sorrow:'sad', mad:'angry', rage:'angry', annoyed:'pout',
+  surprise:'surprised', shock:'surprised', wow:'surprised', embarrassed:'blush', thinking:'think', confusion:'confused', scared:'tremble', fear:'tremble',
+  afraid:'tremble', tired:'sleepy', neutral:'calm', normal:'calm', default:'idle', heart:'love', thanks:'love', sorry:'plead', ashamed:'hide',
+  error:'fail', curious:'peek', excited:'rush', victory:'proud', win:'proud', serious:'focus', work:'focus', worried:'stress', bored:'sleep',
+  doubt:'side', suspicious:'side', hurt:'away', sulk:'away' };
+let MASCOT_OK = null;   // есть ли mascot.webp рядом с index.html; нет файла — маскот тихо выключен
+try { const im = new Image(); im.onload = () => { MASCOT_OK = true; try { renderChat(); } catch (_) {} }; im.onerror = () => { MASCOT_OK = false; }; im.src = 'mascot.webp'; } catch (_) { MASCOT_OK = false; }
+const mascotOn = () => state.mascot !== false && MASCOT_OK === true;
+const EMO_RE = /(```[\s\S]*?(?:```|$)|`[^`\n]+`)|\[emo:\s*([a-z_]+)\s*\]/gi;
+function emoKey(k) { k = String(k || '').toLowerCase(); k = EMO_ALIAS[k] || k; return EMO.findIndex(e => e[0] === k); }
+function emoStrip(t) { return String(t || '').replace(EMO_RE, (m, code) => code ? m : '').replace(/^\s+/, ''); }
+function emoMark(t) {   // тег → маркер … (с «>» — тег в самом начале ответа); после fmt маркер станет картинкой
+  if (!t || t.indexOf('[') < 0) return t;
+  const lead = t.length - t.replace(/^\s+/, '').length;
+  const out = t.replace(EMO_RE, (m, code, key, off) => {
+    if (code) return m;
+    const i = emoKey(key); if (i < 0 || !mascotOn()) return '';
+    return '' + (off <= lead ? '>' : '') + i + '';
+  });
+  return out.replace(/\[e(?:m(?:o(?::[a-z_ ]*)?)?)?$/i, '');   // недописанный тег во время потока не показываем
+}
+function emoHtml(h) {
+  return h.indexOf('') < 0 ? h : h.replace(/(>?)(\d+)/g, (m, st, i) => {
+    i = +i; return `<span class="emo${st ? ' st' : ''}" title="${EMO[i][0]}" style="background-position:${(i % 8) * 100 / 7}% ${((i / 8) | 0) * 100 / 3}%"></span>`;
+  });
+}
+function emoProto() {
+  if (!mascotOn()) return '';
+  return '\n\n🐺 Маскот. У тебя есть маскот — чёрный волчонок в худи. В чате он показывается стикером с эмоцией, и выбираешь её ты сам: в самом начале КАЖДОГО ответа ставь один тег [emo:ключ] под настроение ответа и разговора (радость, сочувствие, сомнение, усталость, гордость — как ты это «чувствуешь» по смыслу). Если настроение посреди ответа заметно меняется — можно добавить ещё один тег на отдельной строке (не больше двух-трёх за ответ). Выбирай разные эмоции, а не одну и ту же. Тег не объясняй и не упоминай, внутри кода его не пиши. Ключи: ' + EMO.map(e => e[0] + ' — ' + e[1]).join('; ') + '.';
+}
+(() => { const s = document.createElement('style'); s.textContent = '.emo{display:block;width:72px;height:72px;margin:6px 0 4px;background:url(mascot.webp) 0 0/800% 400% no-repeat;pointer-events:none}.emo.st{float:left;margin:0 10px 4px 0}.msg.assistant{display:flow-root}'; document.head.appendChild(s); })();
+{ const f0 = fmt; fmt = t => emoHtml(f0(emoMark(t))); }
+{ const s0 = sysFor; sysFor = c => s0(c) + emoProto(); }
+{ copyMsg = (i, b) => { const m = activeChat()?.messages[i]; if (m) copyText(emoStrip(m.content), b); }; }
+{ const o0 = oneLine; oneLine = m => o0({ content: emoStrip(m.content) }); }
+try { const cc = document.getElementById('crossChat'), lb = cc && cc.closest('label'); if (lb) lb.insertAdjacentHTML('beforebegin', '<label style="display:flex;gap:8px;align-items:center;font-size:14px;margin-bottom:10px"><input type="checkbox" id="mascotOn" onchange="state.mascot=this.checked;save();renderChat(true)"> 🐺 Маскот: эмоции в ответах<br><small style="color:#93969b">ИИ сам выбирает эмоцию стикером. Нужен файл mascot.webp рядом с index.html.</small></label>'); } catch (_) {}
+{ const om = openMemory; openMemory = () => { om(); const c = document.getElementById('mascotOn'); if (c) c.checked = state.mascot !== false; }; }
+
 /* ===== плавный вывод ответа: текст «доезжает» до пришедшего с адаптивной скоростью, а не прыгает кусками ===== */
 const REV = new WeakMap();   // сообщение → { n: сколько символов уже показано, f: дробный остаток }
 let revRAF = 0, revLast = 0, revRender = 0, revDirty = false;
