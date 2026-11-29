@@ -18,6 +18,14 @@ jobs:
           distribution: temurin
           java-version: 21
       - run: mkdir -p www && cp index.html www/ && (cp mascot.webp www/ 2>/dev/null || true)
+      - name: Build number into the app
+        run: sed -i "s/__BUILD__/${{ github.run_number }}/g" www/index.html
+      - name: Stable signing key (lets a new APK install over the old one)
+        env:
+          KS_SECRET: ${{ secrets.ANDROID_KEYSTORE_B64 }}
+        run: |
+          mkdir -p ~/.android
+          if [ -n "$KS_SECRET" ]; then echo "$KS_SECRET" | base64 -d > ~/.android/debug.keystore; else base64 -d debug.keystore.b64 > ~/.android/debug.keystore; fi
       - run: npm install --legacy-peer-deps
       - run: npx cap add android
       - name: Permissions
