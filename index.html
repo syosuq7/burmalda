@@ -6626,40 +6626,173 @@ send = async function () {
 
 /* ===== Firebase Realtime Database (REST) ===== */
 const FB = 'https://cornapr-default-rtdb.firebaseio.com';
-function cloudId() {
-  let id = localStorage.getItem('mm_cloud');
-  if (!id) { id = prompt('Код синхронизации (придумай длинный, одинаковый на всех устройствах)'); if (id) localStorage.setItem('mm_cloud', id.trim()); }
-  return id ? id.trim() : '';
-}
-async function cloudPush(silent) {
-  const id = cloudId(); if (!id) return;
-  const d = JSON.parse(JSON.stringify({ chats: state.chats, sys: state.sys || '' }));
-  d.chats.forEach(c => c.messages.forEach(m => { m.shot = ''; (m.attachments || []).forEach(a => { if (a.dataUrl) a.dataUrl = ''; }); }));
-  try {
-    const r = await fetch(`${FB}/sync/${encodeURIComponent(id)}.json`, { method: 'PUT', body: JSON.stringify({ ...d, t: Date.now() }) });
-    if (!r.ok) throw new Error(r.status);
-    if (silent !== true) setStatus('☁ Загружено в облако');
-  } catch (e) { if (silent !== true) setStatus('❌ Облако: ' + e.message); }
-}
-async function cloudPull() {
-  const id = cloudId(); if (!id) return;
-  try {
-    const r = await fetch(`${FB}/sync/${encodeURIComponent(id)}.json`);
-    if (!r.ok) throw new Error(r.status);
-    const d = await r.json();
-    if (!d) { setStatus('☁ В облаке пусто'); return; }
-    const byId = new Map(state.chats.map(c => [c.id, c]));
-    for (const c of (d.chats || [])) {
-      const mine = byId.get(c.id);
-      if (!mine) state.chats.push(c);
-      else if ((c.messages || []).length > mine.messages.length) Object.assign(mine, c);
+/* ===== Вход через Google: один тап → аккаунт Google → личная папка в облаке (/users/<uid>) =====
+   Нужны два значения (оба публичные, не секретные):
+   G_WEB_CLIENT_ID — Firebase → Authentication → Sign-in method → Google → Web SDK configuration → Web client ID
+   FB_API_KEY      — Firebase → Project settings → General → Web API Key (начинается с AIza) */
+(function () {
+  const G_WEB_CLIENT_ID = 'PASTE_WEB_CLIENT_ID.apps.googleusercontent.com';
+  const FB_API_KEY = 'PASTE_FIREBASE_API_KEY';
+  let AUTH = null, signing = false, gInit = false;
+  try { AUTH = JSON.parse(localStorage.getItem('mm_auth') || 'null'); } catch (e) {}
+  const say = m => { try { setStatus(m); } catch (e) {} try { toast(m); } catch (e) {} };
+  const E = s => String(s == null ? '' : s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+  const gOk = () => /^\d+-[\w-]+\.apps\.googleusercontent\.com$/.test(G_WEB_CLIENT_ID) && /^AIza[\w-]{20,}$/.test(FB_API_KEY);
+
+  function hint(m) {
+    if (/OPERATION_NOT_ALLOWED/.test(m)) return 'в Firebase не включён вход через Google (Authentication → Sign-in method → Google)';
+    if (/INVALID_IDP_RESPONSE|audience|CREDENTIAL_MISMATCH/i.test(m)) return 'Firebase не принял токен Google — Web client ID нужен тот, что в настройках Google-входа в Firebase';
+    if (/API key not valid|API_KEY_INVALID|keyInvalid/i.test(m)) return 'неверный Firebase API key';
+    if (/28444|developer console|DEVELOPER_ERROR/i.test(m)) return 'Google не узнал приложение — добавь SHA-1 сборки и пакет com.nicever.multillm в Firebase';
+    if (/no credential|NoCredential/i.test(m)) return 'на телефоне нет аккаунта Google';
+    return m;
+  }
+  function authSet(a) {
+    AUTH = a;
+    try { if (a) localStorage.setItem('mm_auth', JSON.stringify(a)); else localStorage.removeItem('mm_auth'); } catch (e) {}
+    acctUpd();
+  }
+  function acctUpd() {
+    const b = document.getElementById('acctBtn'); if (!b) return;
+    b.textContent = signing ? '⏳ Входим…' : AUTH ? '☁ ' + (AUTH.email || AUTH.name || 'Аккаунт Google') : '🔒 Войти через Google';
+  }
+
+  /* --- токен Google: в приложении — системное окно выбора аккаунта, в браузере — Google Identity Services --- */
+  function gisLoad() {
+    return new Promise((ok, no) => {
+      if (window.google && google.accounts && google.accounts.id) return ok();
+      const s = document.createElement('script'); s.src = 'https://accounts.google.com/gsi/client'; s.async = true;
+      s.onload = ok; s.onerror = () => no(new Error('не загрузился скрипт Google (нет интернета?)'));
+      document.head.appendChild(s);
+    });
+  }
+  async function gIdToken() {
+    if (isNative()) {
+      const SL = NP().SocialLogin;
+      if (!SL) throw new Error('в этой сборке нет плагина входа — поставь свежую (☰ → Обновление приложения)');
+      if (!gInit) { await SL.initialize({ google: { webClientId: G_WEB_CLIENT_ID } }); gInit = true; }
+      const r = await SL.login({ provider: 'google', options: {} });
+      const t = r && r.result && r.result.idToken;
+      if (!t) throw new Error('Google не вернул токен входа');
+      return t;
     }
-    save(); renderAll(); setStatus('☁ Синхронизировано из облака');
-  } catch (e) { setStatus('❌ Облако: ' + e.message); }
-}
-document.addEventListener('visibilitychange', () => {
-  if (document.visibilityState === 'hidden' && localStorage.getItem('mm_cloud')) cloudPush(true);
-});
+    await gisLoad();
+    return new Promise((ok, no) => {
+      google.accounts.id.initialize({ client_id: G_WEB_CLIENT_ID, callback: r => (r && r.credential ? ok(r.credential) : no(new Error('Google не вернул токен входа'))) });
+      google.accounts.id.prompt(n => { if (n.isNotDisplayed() || n.isSkippedMoment()) no(new Error('окно Google не открылось — войди из приложения')); });
+    });
+  }
+
+  /* --- Firebase Auth (REST): токен Google → пользователь Firebase --- */
+  async function fbPost(url, body, form) {
+    const r = await fetch(url, { method: 'POST', headers: { 'Content-Type': form ? 'application/x-www-form-urlencoded' : 'application/json' }, body });
+    let j = {}; try { j = await r.json(); } catch (e) {}
+    if (!r.ok) { const e = new Error(String((j.error && (j.error.message || j.error)) || 'HTTP ' + r.status)); e.fb = e.message; throw e; }
+    return j;
+  }
+  async function fbLogin(idToken) {
+    const j = await fbPost('https://identitytoolkit.googleapis.com/v1/accounts:signInWithIdp?key=' + FB_API_KEY,
+      JSON.stringify({ postBody: 'id_token=' + encodeURIComponent(idToken) + '&providerId=google.com', requestUri: 'http://localhost', returnIdpCredential: true, returnSecureToken: true }));
+    authSet({ uid: j.localId, email: j.email || '', name: j.displayName || j.fullName || '', photo: j.photoUrl || '', refresh: j.refreshToken, token: j.idToken, exp: Date.now() + (+j.expiresIn || 3600) * 1000 });
+  }
+  async function fbToken() {
+    if (!AUTH) throw new Error('сначала войди через Google');
+    if (Date.now() < AUTH.exp - 60000) return AUTH.token;
+    try {
+      const j = await fbPost('https://securetoken.googleapis.com/v1/token?key=' + FB_API_KEY, 'grant_type=refresh_token&refresh_token=' + encodeURIComponent(AUTH.refresh), true);
+      authSet(Object.assign({}, AUTH, { token: j.id_token, refresh: j.refresh_token || AUTH.refresh, exp: Date.now() + (+j.expires_in || 3600) * 1000 }));
+    } catch (e) {
+      if (/INVALID_REFRESH_TOKEN|TOKEN_EXPIRED|USER_DISABLED|USER_NOT_FOUND/.test(e.fb || '')) { authSet(null); throw new Error('вход устарел — войди через Google заново'); }
+      throw e;
+    }
+    return AUTH.token;
+  }
+
+  async function login() {
+    if (signing) return;
+    if (!gOk()) { say('⚠️ Вход ещё не настроен: в index.html нужны Web client ID и Firebase API key'); return; }
+    signing = true; acctUpd();
+    try {
+      await fbLogin(await gIdToken());
+      try { localStorage.removeItem('mm_cloud'); } catch (e) {}   // старый «код синхронизации» больше не нужен
+      toast('✅ Вошли: ' + (AUTH.email || AUTH.name || 'Google'));
+      await window.cloudPull(true); await window.cloudPush(true);
+    } catch (e) {
+      const m = String((e && e.message) || e);
+      toast(/cancel|dismiss|closed/i.test(m) ? 'Вход отменён' : '❌ Вход: ' + hint(m));
+    }
+    signing = false; acctUpd();
+  }
+  async function logout() {
+    try { if (isNative() && NP().SocialLogin) await NP().SocialLogin.logout({ provider: 'google' }); } catch (e) {}
+    authSet(null);
+    const o = document.getElementById('acctOverlay'); if (o) o.classList.remove('open');
+    toast('Вы вышли из аккаунта');
+  }
+
+  /* --- облако: личная папка /users/<uid>, правила базы пускают только владельца --- */
+  const cloudUrl = tk => FB + '/users/' + encodeURIComponent(AUTH.uid) + '.json?auth=' + encodeURIComponent(tk);
+  window.cloudId = () => (AUTH ? AUTH.uid : '');
+  window.cloudPush = async function (silent) {
+    if (!AUTH) { if (silent !== true) login(); return; }
+    const d = JSON.parse(JSON.stringify({ chats: state.chats, sys: state.sys || '' }));
+    d.chats.forEach(c => c.messages.forEach(m => { m.shot = ''; (m.attachments || []).forEach(a => { if (a.dataUrl) a.dataUrl = ''; }); }));
+    try {
+      const r = await fetch(cloudUrl(await fbToken()), { method: 'PUT', body: JSON.stringify(Object.assign({}, d, { t: Date.now() })) });
+      if (!r.ok) throw new Error(r.status === 401 || r.status === 403 ? 'нет доступа — проверь правила базы в Firebase' : r.status);
+      if (silent !== true) say('☁ Загружено в облако');
+    } catch (e) { if (silent !== true) say('❌ Облако: ' + hint(String(e.message))); }
+  };
+  window.cloudPull = async function (silent) {
+    if (!AUTH) { if (silent !== true) login(); return; }
+    try {
+      const r = await fetch(cloudUrl(await fbToken()));
+      if (!r.ok) throw new Error(r.status === 401 || r.status === 403 ? 'нет доступа — проверь правила базы в Firebase' : r.status);
+      const d = await r.json();
+      if (!d) { if (silent !== true) say('☁ В облаке пусто'); return; }
+      const byId = new Map(state.chats.map(c => [c.id, c]));
+      for (const c of (d.chats || [])) {
+        const mine = byId.get(c.id);
+        if (!mine) state.chats.push(c);
+        else if ((c.messages || []).length > mine.messages.length) Object.assign(mine, c);
+      }
+      save(); renderAll();
+      if (silent !== true) say('☁ Синхронизировано из облака');
+    } catch (e) { if (silent !== true) say('❌ Облако: ' + hint(String(e.message))); }
+  };
+  document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'hidden' && AUTH) window.cloudPush(true); });
+
+  /* --- окно аккаунта (когда уже вошли) --- */
+  function openAcct() {
+    let o = document.getElementById('acctOverlay');
+    if (!o) {
+      o = document.createElement('div'); o.className = 'overlay'; o.id = 'acctOverlay';
+      o.innerHTML = '<div class="modal"><button class="btn-close-modal" data-x="1">✕</button><h2>☁ Аккаунт</h2><div class="mb"></div></div>';
+      o.addEventListener('click', e => {
+        const t = e.target, a = t.dataset && t.dataset.a;
+        if (t === o || (t.dataset && t.dataset.x)) o.classList.remove('open');
+        else if (a === 'push') window.cloudPush();
+        else if (a === 'pull') window.cloudPull();
+        else if (a === 'out') logout();
+      });
+      document.body.appendChild(o);
+    }
+    o.querySelector('.mb').innerHTML =
+      '<div style="display:flex;align-items:center;gap:12px;margin-bottom:12px">' +
+        (AUTH.photo ? '<img src="' + E(AUTH.photo) + '" referrerpolicy="no-referrer" alt="" style="width:44px;height:44px;border-radius:50%;flex-shrink:0">' : '') +
+        '<div style="min-width:0"><div style="font-size:15px;font-weight:600;word-break:break-word">' + E(AUTH.name || AUTH.email) + '</div>' +
+        '<div style="font-size:12px;color:#93969b;word-break:break-all">' + E(AUTH.email) + '</div></div></div>' +
+      '<div style="font-size:12px;color:#93969b;line-height:1.55;margin-bottom:12px">Чаты сами уходят в облако, когда сворачиваешь приложение. На другом телефоне войди тем же аккаунтом — и забери чаты кнопкой ниже.</div>' +
+      '<div class="row2"><button class="btn-sm" data-a="push">☁ Отправить в облако</button><button class="btn-sm" style="background:#26282b" data-a="pull">☁ Забрать из облака</button></div>' +
+      '<button class="btn-danger" data-a="out" style="width:100%;margin-top:12px">Выйти из аккаунта</button>';
+    try { closeDrawer(); } catch (e) {}
+    o.classList.add('open');
+  }
+  window.loginGoogle = login;
+  window.logoutGoogle = logout;
+  window.acctClick = () => (AUTH ? openAcct() : login());
+  acctUpd();
+})();
 </script>
 
 <style id="uiPolish">
