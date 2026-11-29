@@ -2845,7 +2845,7 @@ async function gcLogin() {
 async function gcToken() {
   const s = gcSes(); if (!s) throw new Error('не выполнен вход');
   if (s.it && Date.now() < s.exp) return s;
-  const r = await gcJson('https://securetoken.googleapis.com/v1/token?key=' + encodeURIComponent(gcCfg().key || ''), { method: 'POST', headers: GC_FORM, body: gcForm({ grant_type: 'refresh_token', refresh_token: s.rt }) });
+  const r = await gcJson('https://securetoken.googleapis.com/v1/token?key=' + encodeURIComponent(gcKey()), { method: 'POST', headers: GC_FORM, body: gcForm({ grant_type: 'refresh_token', refresh_token: s.rt }) });
   if (!r.ok || !r.j || !r.j.id_token) throw new Error('сессия не обновилась, войди заново (' + ((r.j && r.j.error && r.j.error.message) || r.status) + ')');
   s.it = r.j.id_token; s.rt = r.j.refresh_token || s.rt; s.exp = Date.now() + (+r.j.expires_in || 3600) * 1000 - 60000; gcSetSes(s);
   return s;
