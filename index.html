@@ -2690,7 +2690,7 @@ async function gcLogin() {
       return;
     }
     const er = t.j && t.j.error;
-    if (er === 'authorization_pending') continue;
+    if (er === 'authorization_pending' || er === 'net') continue;
     if (er === 'slow_down') { me.iv += 5000; continue; }
     throw new Error('Google: ' + ((t.j && (t.j.error_description || er)) || t.status));
   }
