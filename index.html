@@ -2679,7 +2679,7 @@ async function gcLogin() {
   while (!me.stop && Date.now() < me.until) {
     await new Promise(ok => setTimeout(ok, me.iv));
     if (me.stop) break;
-    const t = await gcJson('https://oauth2.googleapis.com/token', { method: 'POST', headers: GC_FORM, body: gcForm({ client_id: c.cid, client_secret: c.sec, device_code: d.device_code, grant_type: 'urn:ietf:params:oauth:grant-type:device_code' }) });
+    const t = await gcJson('https://oauth2.googleapis.com/token', { method: 'POST', headers: GC_FORM, body: gcForm({ client_id: c.cid, client_secret: c.sec, device_code: d.device_code, grant_type: 'urn:ietf:params:oauth:grant-type:device_code' }) }).catch(e => ({ ok: false, status: 0, j: { error: 'net' } }));   // нет сети (приложение было свёрнуто) — ждём и пробуем снова
     if (t.ok && t.j && t.j.id_token) {
       const x = await gcJson('https://identitytoolkit.googleapis.com/v1/accounts:signInWithIdp?key=' + encodeURIComponent(c.key), { method: 'POST', headers: GC_JSON, body: JSON.stringify({ postBody: 'id_token=' + t.j.id_token + '&providerId=google.com', requestUri: 'http://localhost', returnIdpCredential: true, returnSecureToken: true }) });
       if (!x.ok || !x.j || !x.j.idToken) {
