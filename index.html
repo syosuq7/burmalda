@@ -572,6 +572,44 @@ textarea,input{caret-color:var(--ac)}
 body #boot{background:radial-gradient(120% 80% at 50% 0%,#38342f 0%,#262624 62%)}
 body .boot-logo{background:linear-gradient(90deg,#e8a58b,#d97757);-webkit-background-clip:text;background-clip:text}
 body .boot-ring{background:conic-gradient(from 0deg,#d97757,#e8a58b,rgba(232,165,139,0) 72%)}
+
+/* ===== v8: компоновка как в Claude ===== */
+.main{position:relative}
+.topbar-sub,.projbar{display:none!important}
+.topbar{justify-content:space-between;gap:4px;padding:calc(8px + var(--sat)) 10px 8px;background:transparent;-webkit-backdrop-filter:none;backdrop-filter:none}
+.topbar input{flex:1;min-width:0;text-align:center;color:var(--tx)}
+
+/* поле ввода: текст сверху, снизу скрепка слева, модель и отправка справа */
+.input-area{padding:0 14px calc(10px + var(--sab))}
+.input-area>.input-row,.input-area>.attach-row,.input-area>.input-meta{max-width:var(--col);margin-inline:auto;width:100%}
+.input-row{display:grid;grid-template-columns:auto minmax(0,1fr) auto;grid-template-areas:"ta ta ta" "att mdl snd";align-items:center;gap:0 6px;padding:12px 10px 10px 14px;border-radius:26px}
+.input-row textarea{grid-area:ta;padding:2px 4px 10px;min-height:28px;max-height:200px}
+.input-row>.btn-round:not(.btn-send){grid-area:att;justify-self:start}
+.input-row>#sendBtn{grid-area:snd}
+.input-row>#modelSelect{grid-area:mdl;justify-self:end;width:auto;max-width:100%;min-width:0;padding:8px 24px 8px 10px;border:0;border-radius:10px;color:var(--mu);font-size:13.5px;text-align:right;text-overflow:ellipsis;-webkit-appearance:none;appearance:none;background-color:transparent;background-image:url("data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' width='12' height='12' viewBox='0 0 24 24' fill='none' stroke='%239c9a92' stroke-width='2.5' stroke-linecap='round' stroke-linejoin='round'><path d='M6 9l6 6 6-6'/></svg>");background-repeat:no-repeat;background-position:right 6px center}
+.input-row>#modelSelect:hover{background-color:rgba(255,255,255,.06);color:var(--tx)}
+#modelSelect option{background:#30302e;color:#faf9f5}
+.input-meta{display:flex;align-items:center;justify-content:space-between;gap:8px;padding:8px 8px 0;font-size:12px;color:var(--mu)}
+.input-meta #tagFilter{flex:none;width:auto;max-width:45%;padding:4px 6px;background:transparent;border:0;color:var(--mu);font-size:12px;border-radius:8px}
+.input-meta #tokBadge{flex:1;min-width:0;max-width:none;order:0;justify-content:flex-end;text-align:right;font-size:12px;padding:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+
+/* пустой чат: приветствие и поле ввода по центру экрана */
+.main:has(.messages .placeholder){justify-content:center}
+.main:has(.messages .placeholder) .topbar{position:absolute;top:0;left:0;right:0}
+.main:has(.messages .placeholder) .messages{flex:none;overflow:visible;padding:0 16px}
+.main:has(.messages .placeholder) .placeholder{flex:none;padding:0 16px 22px}
+.main:has(.messages .placeholder) .input-area::before{display:none}
+
+/* боковая панель: проекты, пара и команда — строками под «Новый чат» */
+.sidebar-top{padding:16px 14px 8px}
+.btn-new{justify-content:flex-start;padding:0 12px;gap:10px;background:transparent;border:0}
+.btn-new:hover,.btn-new:active{background:rgba(255,255,255,.05)}
+.side-nav{display:flex;flex-wrap:wrap;gap:2px;margin-top:4px}
+.side-nav .pb{flex:1 1 100%;display:flex;align-items:center;justify-content:flex-start;gap:8px;min-height:38px;padding:0 12px;border:0;border-radius:10px;background:transparent;color:#c2c0b6;font-size:14px;text-align:left;cursor:pointer;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.side-nav .pb:hover{background:rgba(255,255,255,.05);color:var(--tx)}
+.side-nav .pb.on{background:rgba(217,119,87,.12);color:var(--ac2)}
+.side-nav #pbProj{flex:1 1 calc(100% - 44px)}
+.side-nav .pbx{flex:0 0 38px;width:38px;padding:0;justify-content:center}
 </style>
 <style id="bootCss">
 #boot{position:fixed;inset:0;z-index:10000;display:flex;align-items:center;justify-content:center;padding:calc(24px + var(--sat)) 24px calc(24px + var(--sab));background:radial-gradient(120% 80% at 50% 0%,#23253a 0%,#151617 62%);color:#ececed;transition:opacity .45s ease,visibility .45s}
