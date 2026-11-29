@@ -719,6 +719,18 @@ body .boot-ring{background:conic-gradient(from 0deg,#d97757,#e8a58b,rgba(232,165
 </div>
 
 <!-- ⚙️ Провайдеры -->
+<script>
+(function(){
+  var area=document.querySelector('.input-area'),row=document.querySelector('.input-row');
+  var ms=document.getElementById('modelSelect'),tf=document.getElementById('tagFilter'),tb=document.getElementById('tokBadge'),sb=document.getElementById('sendBtn');
+  if(row&&ms&&sb)row.insertBefore(ms,sb);
+  if(area&&(tf||tb)){var m=document.createElement('div');m.className='input-meta';if(tf)m.appendChild(tf);if(tb)m.appendChild(tb);area.appendChild(m);}
+  var top=document.querySelector('.sidebar-top');
+  if(top){var nav=document.createElement('div');nav.className='side-nav';
+    ['pbProj','pbProjX','pbDuo','pbTeam'].forEach(function(id){var e=document.getElementById(id);if(e)nav.appendChild(e);});
+    top.appendChild(nav);}
+})();
+</script>
 <div class="overlay" id="provOverlay">
   <div class="modal">
     <button class="btn-close-modal" onclick="closeProviders()">✕</button>
