@@ -193,6 +193,22 @@ jobs:
               }
           }
           EOF
+      - name: Force stable signing key in Gradle (explicit, not ~/.android)
+        run: |
+          cp ~/.android/debug.keystore android/app/stable.jks
+          cat >> android/app/build.gradle <<'EOF'
+
+          android {
+              signingConfigs {
+                  debug {
+                      storeFile file('stable.jks')
+                      storePassword 'android'
+                      keyAlias 'androiddebugkey'
+                      keyPassword 'android'
+                  }
+              }
+          }
+          EOF
       - name: Build
         run: cd android && chmod +x gradlew && ./gradlew assembleDebug
       - name: Print APK signing SHA-1 (must be 6B:CD:C4:01:BA:BA:64:3A:3D:50:28:F0:A5:7D:5C:C6:5F:10:26:CD)
