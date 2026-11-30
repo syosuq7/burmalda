@@ -2221,6 +2221,8 @@ async function probeCF(force) {   // шлём каждой модели запр
 /* ---- TokenHarbor: каждой модели шлём запрос на 1 токен; платные (402/403/404 при нулевом балансе) прячем ---- */
 let thProbing = false;
 async function probeTH(force) {
+  if (force) toast('TokenHarbor: проверка отключена — в списке только бесплатные MiMo и DeepSeek');
+  return;   // проверка TokenHarbor выключена по просьбе: список фиксированный
   if (thProbing || !state.keys.tokenharbor) return;
   thProbing = true;
   try {
