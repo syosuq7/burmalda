@@ -2238,6 +2238,7 @@ async function probeTH(force) {
         if (res.ok) { state.probeOk[v] = Date.now(); return; }
         const txt = await res.text();
         if ([402, 403, 404].includes(res.status)) { delete state.probeOk[v]; markDead(v, 'plan upgrade, HTTP ' + res.status + ': ' + txt.slice(0, 120)); gone++; }
+        return res.status;
       } catch (e) { net++; }
     };
     await Promise.all([0, 1, 2].map(async () => { while (q.length && net < 3) await one(q.shift()); }));
