@@ -212,7 +212,9 @@ jobs:
       - name: Build
         run: cd android && chmod +x gradlew && ./gradlew assembleDebug
       - name: Print APK signing SHA-1 (must be 6B:CD:C4:01:BA:BA:64:3A:3D:50:28:F0:A5:7D:5C:C6:5F:10:26:CD)
-        run: keytool -printcert -jarfile android/app/build/outputs/apk/debug/app-debug.apk | grep -E "Owner|SHA1"
+        run: |
+          keytool -printcert -jarfile android/app/build/outputs/apk/debug/app-debug.apk | tee /tmp/cert.txt | grep -E "Owner|SHA1"
+          grep -q "6B:CD:C4:01:BA:BA:64:3A:3D:50:28:F0:A5:7D:5C:C6:5F:10:26:CD" /tmp/cert.txt || { echo "::error::APK подписан не стабильным ключом, релиз не публикуем"; exit 1; }
       - uses: actions/upload-artifact@v4
         with:
           name: app-debug
