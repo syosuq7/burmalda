@@ -2241,7 +2241,15 @@ async function probeTH(force) {
         return res.status;
       } catch (e) { net++; }
     };
-    await Promise.all([0, 1, 2].map(async () => { while (q.length && net < 3) await one(q.shift()); }));
+    // медленно, по одному: у TokenHarbor лимит запросов в минуту, пачка выедала его и ломала чат
+    const sleep = ms => new Promise(r => setTimeout(r, ms));
+    let rl = 0;
+    while (q.length && net < 3 && rl < 3) {
+      if (busy) { await sleep(5000); continue; }   // пока идёт ответ в чате — не мешаем
+      const m = q.shift(), st = await one(m);
+      if (st === 429) { rl++; q.unshift(m); await sleep(30000); }   // упёрлись в лимит — ждём и пробуем ту же модель позже
+      else await sleep(4000);
+    }
     save(); renderMenu();
     if (force || gone) toast(net >= 3 ? '🧪 TokenHarbor недоступен (нет связи)' : `🧪 TokenHarbor: проверено ${checked}, платных скрыто: ${gone}`);
     if ($('rankOverlay').classList.contains('open')) openRank();
