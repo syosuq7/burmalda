@@ -72,6 +72,16 @@ jobs:
           }
           EOF
       - run: npx cap sync android
+      - name: Pin androidx.browser to 1.8.0 (1.9.0 needs AGP 8.9.1+ and compileSdk 36)
+        run: |
+          cat >> android/build.gradle <<'EOF'
+
+          allprojects {
+              configurations.all {
+                  resolutionStrategy.force 'androidx.browser:browser:1.8.0'
+              }
+          }
+          EOF
       - name: Build
         run: cd android && chmod +x gradlew && ./gradlew assembleDebug
       - uses: actions/upload-artifact@v4
