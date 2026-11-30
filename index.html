@@ -2238,7 +2238,7 @@ async function probeTH(force) {
         checked++;
         if (res.ok) { state.probeOk[v] = Date.now(); return; }
         const txt = await res.text();
-        if ([402, 403, 404].includes(res.status)) { delete state.probeOk[v]; markDead(v, 'plan upgrade, HTTP ' + res.status + ': ' + txt.slice(0, 120)); gone++; (window.__thDead = window.__thDead || []).push(v); window.__thWhy = 'HTTP ' + res.status + ': ' + txt.slice(0, 160); }
+        if ([402, 403, 404].includes(res.status) && !/:free$|^th-rudder$/.test(m)) { delete state.probeOk[v]; markDead(v, 'plan upgrade, HTTP ' + res.status + ': ' + txt.slice(0, 120)); gone++; (window.__thDead = window.__thDead || []).push(v); window.__thWhy = 'HTTP ' + res.status + ': ' + txt.slice(0, 160); }
         return res.status;
       } catch (e) { net++; }
     };
