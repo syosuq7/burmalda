@@ -2252,6 +2252,12 @@ async function probeTH(force) {
       else await sleep(4000);
     }
     save(); renderMenu();
+    // если отказали ВСЕ модели — это не «платные», а проблема ключа/аккаунта: ничего не прячем и показываем причину
+    if (checked >= 3 && gone >= checked) {
+      for (const v of (window.__thDead || [])) { if (state.dead) delete state.dead[v]; if (state.deadWhy) delete state.deadWhy[v]; }
+      save(); renderMenu();
+      toast('🧪 TokenHarbor отказал на ВСЕ модели (' + (window.__thWhy || '?') + '). Это не платные модели — проверь ключ, баланс и почту на tokenharbor.ai. Ничего не скрыто.');
+    } else
     if (force || gone) toast(net >= 3 ? '🧪 TokenHarbor недоступен (нет связи)' : `🧪 TokenHarbor: проверено ${checked}, платных скрыто: ${gone}`);
     if ($('rankOverlay').classList.contains('open')) openRank();
   } finally { thProbing = false; }
