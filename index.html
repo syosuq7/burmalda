@@ -6647,6 +6647,7 @@ const FB = 'https://cornapr-default-rtdb.firebaseio.com';
     if (/INVALID_IDP_RESPONSE|audience|CREDENTIAL_MISMATCH/i.test(m)) return 'Firebase не принял токен Google — Web client ID нужен тот, что в настройках Google-входа в Firebase';
     if (/API key not valid|API_KEY_INVALID|keyInvalid/i.test(m)) return 'неверный Firebase API key';
     if (/28444|developer console|DEVELOPER_ERROR/i.test(m)) return 'Google не узнал приложение — добавь SHA-1 сборки и пакет com.nicever.multillm в Firebase';
+    if (/\[16\]|reauth/i.test(m)) return 'Google отклонил вход (код 16). Обычно ключ подписи установленной сборки не совпадает с SHA-1 в Firebase: сохрани чаты (Облако/Экспорт), удали приложение и поставь свежий APK. Если не помогло — зайди на телефоне в аккаунт Google заново (Настройки → Аккаунты) и повтори';
     if (/no credential|NoCredential/i.test(m)) return 'на телефоне нет аккаунта Google';
     return m;
   }
