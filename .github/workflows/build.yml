@@ -72,6 +72,113 @@ jobs:
               }
           }
           EOF
+      - name: Plugin that downloads the new APK and opens the installer from inside the app
+        run: |
+          cat > android/app/src/main/java/com/nicever/multillm/ApkInstaller.java <<'EOF'
+          package com.nicever.multillm;
+
+          import android.content.Intent;
+          import android.net.Uri;
+          import android.os.Build;
+          import android.provider.Settings;
+          import androidx.core.content.FileProvider;
+          import com.getcapacitor.JSObject;
+          import com.getcapacitor.Plugin;
+          import com.getcapacitor.PluginCall;
+          import com.getcapacitor.PluginMethod;
+          import com.getcapacitor.annotation.CapacitorPlugin;
+          import java.io.File;
+          import java.io.FileOutputStream;
+          import java.io.InputStream;
+          import java.net.HttpURLConnection;
+          import java.net.URL;
+
+          @CapacitorPlugin(name = "ApkInstaller")
+          public class ApkInstaller extends Plugin {
+
+              private boolean allowed() {
+                  return Build.VERSION.SDK_INT < 26 || getContext().getPackageManager().canRequestPackageInstalls();
+              }
+
+              @PluginMethod
+              public void canInstall(PluginCall call) {
+                  JSObject r = new JSObject();
+                  r.put("allowed", allowed());
+                  call.resolve(r);
+              }
+
+              @PluginMethod
+              public void openSettings(PluginCall call) {
+                  if (Build.VERSION.SDK_INT >= 26) {
+                      Intent i = new Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES, Uri.parse("package:" + getContext().getPackageName()));
+                      i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+                      getContext().startActivity(i);
+                  }
+                  call.resolve();
+              }
+
+              @PluginMethod
+              public void install(final PluginCall call) {
+                  final String url = call.getString("url");
+                  if (url == null) {
+                      call.reject("нет ссылки на файл");
+                      return;
+                  }
+                  if (!allowed()) {
+                      call.reject("NEED_PERMISSION");
+                      return;
+                  }
+                  new Thread(new Runnable() {
+                      @Override
+                      public void run() {
+                          try {
+                              File f = new File(getContext().getCacheDir(), "MultiLLM.apk");
+                              HttpURLConnection c = (HttpURLConnection) new URL(url).openConnection();
+                              c.setConnectTimeout(20000);
+                              c.setReadTimeout(30000);
+                              c.connect();
+                              if (c.getResponseCode() != 200) {
+                                  call.reject("HTTP " + c.getResponseCode());
+                                  return;
+                              }
+                              int total = c.getContentLength();
+                              long done = 0;
+                              long last = 0;
+                              InputStream in = c.getInputStream();
+                              FileOutputStream out = new FileOutputStream(f);
+                              try {
+                                  byte[] buf = new byte[65536];
+                                  int n;
+                                  while ((n = in.read(buf)) > 0) {
+                                      out.write(buf, 0, n);
+                                      done += n;
+                                      long now = System.currentTimeMillis();
+                                      if (now - last > 250) {
+                                          last = now;
+                                          JSObject p = new JSObject();
+                                          p.put("done", done);
+                                          p.put("total", total);
+                                          notifyListeners("progress", p);
+                                      }
+                                  }
+                              } finally {
+                                  out.close();
+                                  in.close();
+                              }
+                              Uri uri = FileProvider.getUriForFile(getContext(), getContext().getPackageName() + ".fileprovider", f);
+                              Intent i = new Intent(Intent.ACTION_VIEW);
+                              i.setDataAndType(uri, "application/vnd.android.package-archive");
+                              i.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION | Intent.FLAG_ACTIVITY_NEW_TASK);
+                              getContext().startActivity(i);
+                              call.resolve();
+                          } catch (Exception e) {
+                              call.reject(String.valueOf(e.getMessage()));
+                          }
+                      }
+                  }).start();
+              }
+          }
+          EOF
       - run: npx cap sync android
       - name: Pin androidx.browser to 1.8.0 (1.9.0 needs AGP 8.9.1+ and compileSdk 36)
         run: |
