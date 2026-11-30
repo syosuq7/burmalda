@@ -7011,6 +7011,34 @@ button{touch-action:manipulation}
     } catch (e) { $('updSt').textContent = '❌ ' + ((e && e.message) || e); }
   }
   window.openUpd = function () { modal('updOverlay', '🔄 Обновление приложения'); renderUpd(true); };
+  /* кнопка «Обновить» внутри приложения: качает APK и открывает системный установщик (нужна сборка с плагином ApkInstaller) */
+  async function instApk(url) {
+    const A = NP().ApkInstaller, st = $('updSt'), btn = $('updInst');
+    let h = null;
+    try {
+      const ok = await A.canInstall();
+      if (!ok.allowed) {
+        if (st) st.textContent = '⚠️ Разреши MultiLLM «Установку неизвестных приложений» (откроется экран настроек), вернись сюда и нажми «Обновить» ещё раз.';
+        await A.openSettings();
+        return;
+      }
+      if (btn) { btn.disabled = true; btn.textContent = '⏳ Скачиваю…'; }
+      h = await A.addListener('progress', p => { if (st) st.textContent = '⏳ Скачано ' + (p.total > 0 ? Math.round(p.done * 100 / p.total) + '%' : (p.done / 1048576).toFixed(1) + ' МБ'); });
+      await A.install({ url: url });
+      if (st) st.textContent = 'Открываю установщик — нажми «Обновить».';
+    } catch (e) {
+      if (st) st.textContent = '❌ ' + ((e && e.message) || e);
+    } finally {
+      try { if (h) h.remove(); } catch (_) {}
+      if (btn) { btn.disabled = false; btn.textContent = '🔄 Обновить'; }
+    }
+  }
+  function nativeUpd(u, newer) {
+    const dl = $('updDl');
+    if (!dl || !u.url || !newer || !isNative() || !NP().ApkInstaller) return;
+    dl.innerHTML = '<button class="th-dl" id="updInst" style="width:100%;border:0">🔄 Обновить до сборки ' + u.n + '</button>';
+    $('updInst').onclick = () => instApk(u.url);
+  }
   /* тихая проверка при запуске: не чаще раза в 6 часов */
   setTimeout(async () => {
     try {
