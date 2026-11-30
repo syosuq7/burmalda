@@ -3875,6 +3875,15 @@ const isBanned = v => /allam/i.test(v) || !!(state.banned || {})[v];   // allam 
 const isDead = v => { if (isBanned(v)) return true; const t = (state.dead || {})[v]; return !!t && Date.now() - t < (/plan|upgrade|5035|only available on|agentic|limit:\s*0/i.test((state.deadWhy || {})[v] || '') ? 14 : 1) * 24*3600*1000; };   // «не на твоём тарифе» прячем на 2 недели, «снята с провайдера» — на сутки   // модель сняли с провайдера — прячем на сутки
 /* разовое восстановление: модели, спрятанные по 429 как «платные» (ошибочная проверка) — возвращаем */
 (function () { try { const d = state.dead || {}, w = state.deadWhy || {}; let n = 0; for (const k of Object.keys(d)) if (/^plan upgrade, HTTP 429/.test(w[k] || '') || (/^tokenharbor\|.*(:free|th-rudder)$/.test(k) && /^plan upgrade/.test(w[k] || ''))) { delete d[k]; delete w[k]; n++; } if (n) save(); } catch (e) {} })();
+/* TokenHarbor: только MiMo 2.5 free, DeepSeek 4 free, DeepSeek 4.1 free; остальное и пометки «платная» убираем */
+const TH_KEEP = /^(mimo-v2\.5[^\s]*|deepseek-v4(\.1)?-flash[^\s]*):free$/i;
+(function () { try {
+  const all = state.models && state.models.tokenharbor;
+  if (Array.isArray(all)) { const k = all.filter(m => TH_KEEP.test(m)); state.models.tokenharbor = k.length ? k : BUILTIN.tokenharbor.models.slice(); }
+  for (const key of Object.keys(state.dead || {})) if (key.indexOf('tokenharbor|') === 0) { delete state.dead[key]; if (state.deadWhy) delete state.deadWhy[key]; }
+  for (const key of Object.keys(state.off || {})) if (key.indexOf('tokenharbor|') === 0) delete state.off[key];
+  save();
+} catch (e) {} })();
 function markDead(v, why) { state.dead = state.dead || {}; state.deadWhy = state.deadWhy || {}; state.dead[v] = Date.now(); state.deadWhy[v] = why || ''; save(); renderMenu(); }
 /* ---- «Офлайн»: модель дала сбой (перегрузка 503, лимит 429, ошибка сервера 5xx, плохой ключ) — на время отключаем, работает следующая ---- */
 // state.off[v] = время, до которого модель «офлайн»; 'провайдер|*' — все модели провайдера (плохой ключ). state.offN — сколько сбоев подряд (повторные — дольше).
