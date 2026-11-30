@@ -2237,7 +2237,8 @@ async function probeTH(force) {
         checked++;
         if (res.ok) { state.probeOk[v] = Date.now(); return; }
         const txt = await res.text();
-        if ([402, 403, 404].includes(res.status)) { delete state.probeOk[v]; markDead(v, 'plan upgrade, HTTP ' + res.status + ': ' + txt.slice(0, 120)); gone++; }
+        // бесплатные модели (:free, th-rudder, MiMo, DeepSeek) проверка не прячет никогда
+        if ([402, 403, 404].includes(res.status) && !/:free$|^th-rudder$|mimo|deepseek/i.test(m)) { delete state.probeOk[v]; markDead(v, 'plan upgrade, HTTP ' + res.status + ': ' + txt.slice(0, 120)); gone++; }
       } catch (e) { net++; }
     };
     await Promise.all([0, 1, 2].map(async () => { while (q.length && net < 3) await one(q.shift()); }));
