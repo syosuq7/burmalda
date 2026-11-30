@@ -2237,7 +2237,9 @@ async function probeTH(force) {
         checked++;
         if (res.ok) { state.probeOk[v] = Date.now(); return; }
         const txt = await res.text();
-        if ([402, 403, 404].includes(res.status)) { delete state.probeOk[v]; markDead(v, 'plan upgrade, HTTP ' + res.status + ': ' + txt.slice(0, 120)); gone++; }
+        // платные модели без баланса теперь могут отвечать 429 «Per-minute rate limit», а не 402/403/404 — бесплатные (:free, th-rudder) по 429 не прячем
+        const paid429 = res.status === 429 && !/:free$|^th-rudder$/.test(m);
+        if ([402, 403, 404].includes(res.status) || paid429) { delete state.probeOk[v]; markDead(v, 'plan upgrade, HTTP ' + res.status + ': ' + txt.slice(0, 120)); gone++; }
       } catch (e) { net++; }
     };
     await Promise.all([0, 1, 2].map(async () => { while (q.length && net < 3) await one(q.shift()); }));
