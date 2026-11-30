@@ -4306,6 +4306,7 @@ async function refreshOne(pid) {
     t = { kind: p.type === 'gemini' ? 'gemini' : (pid === 'openrouter' || pid === 'cloudflare') ? pid : 'openai', url:p.baseUrl, key, acct:state.cfAccount };
   }
   let ids = [...new Set(await fetchModelList(t))].sort((a,b) => a.localeCompare(b));
+  if (pid === 'tokenharbor') { ids = ids.filter(m => TH_KEEP.test(m)); if (!ids.length) ids = BUILTIN.tokenharbor.models.slice(); }   // у TokenHarbor только 3 бесплатные
   if (cp && /agentrouter/i.test(cp.name + ' ' + cp.baseUrl)) ids = [...new Set([...AR_DEFAULT_MODELS, ...ids])].sort((a,b) => a.localeCompare(b));   // /v1/models у AgentRouter отдаёт не всё — дополняем, а не затираем
   if (!ids.length) throw new Error('провайдер вернул пустой список');
   if (cp) cp.models = ids; else state.models[pid] = ids;
