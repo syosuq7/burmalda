@@ -88,3 +88,10 @@ jobs:
         with:
           name: app-debug
           path: android/app/build/outputs/apk/debug/app-debug.apk
+      - name: Publish release "latest" (the in-app updater downloads MultiLLM.apk from it)
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          cp android/app/build/outputs/apk/debug/app-debug.apk MultiLLM.apk
+          gh release delete latest --cleanup-tag --yes -R "${{ github.repository }}" || true
+          gh release create latest MultiLLM.apk -R "${{ github.repository }}" --target "${{ github.sha }}" --title "Сборка ${{ github.run_number }}" --notes "Сборка ${{ github.run_number }}"
