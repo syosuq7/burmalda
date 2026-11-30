@@ -7004,6 +7004,7 @@ button{touch-action:manipulation}
     try {
       const u = await latest(), st = $('updSt'), dl = $('updDl');
       localStorage.setItem('mm_updn', String(u.n));
+      setTimeout(() => nativeUpd(u, u.n > CUR || !CUR), 0);
       const newer = u.n > CUR, d = u.at ? new Date(u.at).toLocaleString('ru-RU') : '';
       st.innerHTML = newer ? '🆕 Последняя: <b>сборка ' + u.n + '</b>' + (d ? ' · ' + esc(d) : '') + (u.mb ? ' · ' + u.mb + ' МБ' : '') : '<span class="th-ok">✓ У тебя последняя версия (сборка ' + u.n + ')</span>';
       if (u.url && (newer || !CUR)) dl.innerHTML = '<a class="th-dl" href="' + esc(u.url) + '" target="_blank" rel="noopener">⬇ Скачать и обновить</a>';
