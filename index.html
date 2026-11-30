@@ -7056,5 +7056,91 @@ button{touch-action:manipulation}
 })();
 </script>
 
+<style id="keysCss">
+.kr{border:1px solid #34363a;border-radius:12px;background:#151617;padding:10px 12px;margin-bottom:8px}
+.kr .kn{font-size:14px;font-weight:600;word-break:break-word}
+.kr .kv{font-size:12px;color:#93969b;margin:4px 0 8px;word-break:break-all;font-family:ui-monospace,Menlo,monospace}
+.kr .kb{display:flex;gap:8px}
+.kr .kb button{flex:1;padding:10px 8px;border-radius:10px;border:1px solid #34363a;background:#26282b;color:#ececed;font-size:13.5px;cursor:pointer}
+.kr .kb button:active{transform:scale(.97)}
+.kr .kb button:disabled{opacity:.4}
+.kr input{width:100%;padding:11px 12px;border-radius:10px;border:1px solid #34363a;background:#0f1011;color:#ececed;font-size:14px;margin:6px 0 8px;font-family:ui-monospace,Menlo,monospace}
+</style>
+<script id="keysMgr">
+/* ===== 🔑 Ключи: у каждого ключа кнопки «Копировать» и «Изменить» ===== */
+(function () {
+  'use strict';
+  const E = s => String(s == null ? '' : s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+  const mask = v => (!v ? '' : v.length <= 10 ? '••••••' : v.slice(0, 4) + '••••' + v.slice(-4));
+  let editing = null, dirty = false;
+
+  function items() {
+    const L = [];
+    for (const [pid, p] of Object.entries(BUILTIN)) {
+      L.push({ id: 'k:' + pid, name: p.name, get: () => (state.keys && state.keys[pid]) || '',
+        set: v => { state.keys = state.keys || {}; if (v) state.keys[pid] = v; else delete state.keys[pid]; if (state.off) delete state.off[pid + '|*']; if (state.offN) delete state.offN[pid + '|*']; } });
+      if (pid === 'cloudflare') L.push({ id: 'cf', name: 'Cloudflare · Account ID', get: () => state.cfAccount || '', set: v => { state.cfAccount = v; } });
+    }
+    (state.custom || []).forEach(cp => L.push({ id: 'c:' + cp.id, name: '★ ' + cp.name, none: cp.key === 'none',
+      get: () => (cp.key === 'none' ? '' : cp.key || ''),
+      set: v => { cp.key = v || 'none'; if (state.off) delete state.off['c' + cp.id + '|*']; if (state.offN) delete state.offN['c' + cp.id + '|*']; } }));
+    L.push({ id: 'gh', name: 'GitHub-токен', get: () => state.ghToken || '', set: v => { state.ghToken = v; const e = $('ghTok'); if (e) e.value = v; } });
+    L.push({ id: 'tv', name: 'Tavily (поиск)', get: () => state.tavilyKey || '', set: v => { state.tavilyKey = v; const e = $('tvKey'); if (e) e.value = v; } });
+    return L;
+  }
+
+  function render() {
+    const o = document.getElementById('keysOverlay'); if (!o) return;
+    const b = o.querySelector('.mb');
+    b.innerHTML = '<div style="font-size:12px;color:#93969b;line-height:1.55;margin-bottom:10px">Ключи хранятся только на этом телефоне. «Копировать» кладёт ключ целиком в буфер обмена, «Изменить» открывает поле для правки (пустое поле удаляет ключ).</div>' +
+      items().map(it => {
+        const v = it.get(), id = E(it.id);
+        if (editing === it.id) return '<div class="kr"><div class="kn">' + E(it.name) + '</div><input id="keInp" type="text" autocomplete="off" autocapitalize="off" autocorrect="off" spellcheck="false" value="' + E(v) + '" placeholder="вставь ключ"><div class="kb"><button data-a="save" data-i="' + id + '">💾 Сохранить</button><button data-a="cancel">Отмена</button></div></div>';
+        return '<div class="kr"><div class="kn">' + E(it.name) + '</div><div class="kv">' + (v ? E(mask(v)) : (it.none ? 'без ключа' : 'не задан')) + '</div><div class="kb"><button data-a="copy" data-i="' + id + '"' + (v ? '' : ' disabled') + '>📋 Копировать</button><button data-a="edit" data-i="' + id + '">✏️ Изменить</button></div></div>';
+      }).join('');
+    if (editing) { const e = document.getElementById('keInp'); if (e) setTimeout(() => { e.focus(); }, 50); }
+  }
+
+  function closeKeys() {
+    const o = document.getElementById('keysOverlay'); if (o) o.classList.remove('open');
+    editing = null;
+    if (dirty) {   // окно «Провайдеры» могло остаться открытым под этим — обновим его поля
+      dirty = false;
+      try { const po = $('provOverlay'); if (po && po.classList.contains('open') && typeof openProviders === 'function') openProviders(); } catch (_) {}
+    }
+  }
+
+  function onClick(e) {
+    const o = document.getElementById('keysOverlay'), t = e.target && e.target.closest ? e.target.closest('button') : null;
+    if (e.target === o || (t && t.dataset && t.dataset.x)) { closeKeys(); return; }
+    if (!t || !t.dataset || !t.dataset.a) return;
+    const a = t.dataset.a, it = items().find(x => x.id === t.dataset.i);
+    if (a === 'copy' && it) copyText(it.get(), t);
+    else if (a === 'edit' && it) { editing = it.id; render(); }
+    else if (a === 'cancel') { editing = null; render(); }
+    else if (a === 'save' && it) {
+      const v = ((document.getElementById('keInp') || {}).value || '').trim();
+      it.set(v);
+      try { save(); } catch (_) {}
+      try { renderMenu(); } catch (_) {}
+      dirty = true; editing = null; render();
+      toast(v ? '✅ Сохранено: ' + it.name : '🗑 Ключ удалён: ' + it.name);
+    }
+  }
+
+  window.openKeys = function () {
+    try { closeDrawer(); } catch (_) {}
+    let o = document.getElementById('keysOverlay');
+    if (!o) {
+      o = document.createElement('div'); o.className = 'overlay'; o.id = 'keysOverlay';
+      o.innerHTML = '<div class="modal"><button class="btn-close-modal" data-x="1">✕</button><h2>🔑 Ключи</h2><div class="mb"></div></div>';
+      o.addEventListener('click', onClick);
+      document.body.appendChild(o);
+    }
+    editing = null; render(); o.classList.add('open');
+  };
+})();
+</script>
+
 </body>
 </html>
