@@ -25,7 +25,10 @@ jobs:
           KS_SECRET: ${{ secrets.ANDROID_KEYSTORE_B64 }}
         run: |
           mkdir -p ~/.android
-          if [ -n "$KS_SECRET" ]; then echo "$KS_SECRET" | base64 -d > ~/.android/debug.keystore; else base64 -d debug.keystore.b64 > ~/.android/debug.keystore; fi
+          if [ -n "$KS_SECRET" ]; then echo "$KS_SECRET" | base64 -d > ~/.android/src.keystore; else base64 -d debug.keystore.b64 > ~/.android/src.keystore; fi
+          # Gradle читает debug.keystore как JKS, а наш файл PKCS12 — конвертируем, иначе Gradle молча делает свой новый ключ
+          rm -f ~/.android/debug.keystore
+          keytool -importkeystore -noprompt -srckeystore ~/.android/src.keystore -srcstorepass android -srcalias androiddebugkey -destkeystore ~/.android/debug.keystore -deststoretype JKS -deststorepass android -destkeypass android -destalias androiddebugkey
       - name: Print signing SHA-1 (add it to Firebase for Google sign-in)
         run: keytool -list -v -keystore ~/.android/debug.keystore -alias androiddebugkey -storepass android 2>&1 | grep -iE "SHA1|SHA-1|error|exception" || echo "keytool could not read the keystore"
       - run: npm install --legacy-peer-deps
