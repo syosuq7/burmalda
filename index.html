@@ -2228,6 +2228,7 @@ async function probeTH(force) {
     const WEEK = 7 * 24 * 3600 * 1000, all = state.models.tokenharbor || BUILTIN.tokenharbor.models;
     if (force && state.dead) all.forEach(m => { delete state.dead['tokenharbor|' + m]; });   // перепроверка с нуля (например, после пополнения баланса)
     const q = all.filter(m => { const v = 'tokenharbor|' + m; return !isDead(v) && (force || Date.now() - (state.probeOk[v] || 0) > WEEK); });
+    window.__thDead = []; window.__thWhy = '';
     if (force) toast('🧪 Проверяю модели TokenHarbor…');
     let checked = 0, gone = 0, net = 0;
     const one = async m => {
