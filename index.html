@@ -893,6 +893,16 @@ body .boot-ring{background:conic-gradient(from 0deg,#d97757,#e8a58b,rgba(232,165
   function list(){
     if (!Array.isArray(state.skills)) state.skills = [];
     var ch = false;
+    /* встроенный навык чтения файлов: добавляется один раз, удалённый не возвращается */
+    if (!state.seedReadSkill) {
+      state.seedReadSkill = true; ch = true;
+      if (!state.skills.some(function(s){ return s.name === 'file-reading'; })) state.skills.push({
+        id:newId(), v:2, name:'file-reading', title:'Чтение файлов', mode:'auto', files:[], extra:'',
+        kw:'прочитай прочти читать чтение вложение архив скилл проверь read',
+        description:'Как читать вложения, файлы проекта и файлы навыков и честно говорить, что прочитано.',
+        body:'# Чтение файлов\n\n1. Сначала посмотри, что уже есть в запросе: вложения, SKILL.md, файлы навыка. Этот текст прочитан, работай с ним.\n2. В проекте читай сама тегами <ls/>, <grep>, <read path="…" from="N" to="M"/>. Начинай с поиска, большие файлы читай частями.\n3. Без проекта эти теги не используй. Если нужного файла нет в запросе, назови его и попроси прикрепить или упомянуть.\n4. В конце коротко укажи, что прочитано, а что нет. Не выдумывай содержимое.'
+      });
+    }
     state.skills.forEach(function(s){
       if (!s.id) { s.id = newId(); ch = true; }
       if (s.v === 2) return;
