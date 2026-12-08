@@ -3753,7 +3753,7 @@ function toolProto() {
   return TOOL_TXT + (window.mcpProto ? window.mcpProto() : '') + (window.videoProto ? window.videoProto() : '') + (toolLimited() ? '\nЛимит вызовов исчерпан: теги больше не работают — ответь по имеющимся данным.' : '');
 }
 // теги ищем только вне блоков кода и <file>…</file>
-const TOOL_RE = /(```[\s\S]*?```|`[^`\n]+`|<file\b[\s\S]*?<\/file>)|<(web_search|web_open|github|remember|read|grep|ls|todo|snaps|rollback|gh_push|gh_run|gh_logs)\b([^<>]*?)(?:\/>|>([^<]*)<\/\2>)|<(edit|run|py|mcp|video)\b([^<>]*?)>([\s\S]*?)<\/(?:\5|cp)>/gi;   // mcp/video — как <edit>: внутри JSON может быть «<» (код Lua и т.п.); закрывающий </cp> — частая опечатка моделей вместо </mcp>
+const TOOL_RE = /(```[\s\S]*?```|`[^`\n]+`|<file\b[\s\S]*?<\/file>)|<(web_search|web_open|github|remember|read|grep|ls|todo|snaps|rollback|gh_push|gh_run|gh_logs|mcp|video)\b([^<>]*?)(?:\/>|>([^<]*)<\/\2>)|<(edit|run|py|mcp|video)\b([^<>]*?)>([\s\S]*?)<\/(?:\5|cp)>/gi;   // mcp/video — как <edit>: внутри JSON может быть «<» (код Lua и т.п.); закрывающий </cp> — частая опечатка моделей вместо </mcp>
 function tagParts(m) {   // аргументы колбэка replace → части тега (две альтернативы регулярки: обычные теги и блоки <edit>/<run>)
   return { all: m[0], skip: m[1], kind: m[2] || m[5] || '', attrs: m[3] !== undefined ? m[3] : m[6], inner: m[4] !== undefined ? m[4] : m[7], off: m[m.length - 2] };
 }
