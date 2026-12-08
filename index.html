@@ -848,6 +848,374 @@ body .boot-ring{background:conic-gradient(from 0deg,#d97757,#e8a58b,rgba(232,165
   </div>
 </div>
 
+<script>
+/* 🎓 Навыки v2 — как в Claude: навык = папка с SKILL.md (name + description + инструкции) и файлами (references/, scripts/…),
+   упаковывается в .skill (ZIP). Многоуровневая подгрузка: модель всегда видит только name+description (дёшево по токенам),
+   полный SKILL.md подмешивается, когда сообщение подходит по теме или есть @имя, файлы навыка — по совпадению с запросом.
+   Если этот скрипт не запустится, работает старая версия ниже (флаг __SKILLS_V2__ ставится первым делом). */
+(function(){
+  window.__SKILLS_V2__ = true;
+  var LIM = { body:40000, desc:1024, files:24, file:40000, total:120000, ctx:9000, res:4000, active:3, cat:40, catChars:1500, catLine:160 };
+  var editing = null, fileEd = null, lastToast = 0;
+  var STOP = {};
+  ['для','как','что','это','при','или','the','and','for','with','код','коды','писат','напиш','сдела','нужн','хочу','можно','надо','мне','есть','его','она','так','чтоб','чтобы','from','that','this','your','use','used','using','when','also','user','users','files','file','help','task','creat','need','needs','такж','когда','файл','файлы'].forEach(function(w){ STOP[w] = 1; });
+  var CYR = {'а':'a','б':'b','в':'v','г':'g','д':'d','е':'e','ё':'e','ж':'zh','з':'z','и':'i','й':'y','к':'k','л':'l','м':'m','н':'n','о':'o','п':'p','р':'r','с':'s','т':'t','у':'u','ф':'f','х':'h','ц':'c','ч':'ch','ш':'sh','щ':'sch','ъ':'','ы':'y','ь':'','э':'e','ю':'yu','я':'ya'};
+  var TPL = '# Название навыка\n\n## Когда применять\n- …\n\n## Как делать\n1. …\n2. …\n\n## Чего избегать\n- …';
+  var DEC = new TextDecoder('utf-8', { fatal:true });
+
+  function E(s){ return String(s == null ? '' : s).replace(/[&<>"']/g, function(c){ return { '&':'&amp;', '<':'&lt;', '>':'&gt;', '"':'&quot;', "'":'&#39;' }[c]; }); }
+  function $(id){ return document.getElementById(id); }
+  function T(m){ try { if (typeof toast === 'function') toast(m); } catch (e) {} }
+  function one(s, n){ s = String(s || '').replace(/\s+/g, ' ').trim(); return s.length > n ? s.slice(0, n - 1) + '…' : s; }
+  function newId(){ return 'sk' + Date.now().toString(36) + Math.random().toString(36).slice(2, 5); }
+  function clone(o){ return JSON.parse(JSON.stringify(o)); }
+  function slug(s){
+    s = String(s || '').toLowerCase().replace(/[а-яё]/g, function(c){ return CYR[c]; });
+    return s.replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 64).replace(/-+$/, '');
+  }
+  function cleanPath(p){ return String(p || '').replace(/\\/g, '/').split('/').filter(function(x){ return x && x !== '.' && x !== '..'; }).join('/').slice(0, 200); }
+  function toks(s){
+    return String(s || '').toLowerCase().split(/[^a-zа-яё0-9_+#]+/i)
+      .filter(function(w){ return w.length >= 2; })
+      .map(function(w){ return w.length > 5 ? w.slice(0, 5) : w; })
+      .filter(function(w){ return !STOP[w]; });
+  }
+  function toSet(s){ var o = {}; toks(s).forEach(function(w){ o[w] = 1; }); return o; }
+  function hits(txt, qs){ var n = 0, seen = {}; toks(txt).forEach(function(w){ if (qs[w] && !seen[w]) { seen[w] = 1; n++; } }); return n; }
+
+  /* ---------- хранилище и миграция старых навыков (name/kw/text/always) ---------- */
+  function uniqName(base, selfId){
+    var L = state.skills || [], n = base || 'skill', k = 2, nm = n;
+    function taken(x){ return L.some(function(s){ return s.name === x && s.id !== selfId; }); }
+    while (taken(nm)) nm = n.slice(0, 60) + '-' + (k++);
+    return nm;
+  }
+  function list(){
+    if (!Array.isArray(state.skills)) state.skills = [];
+    var ch = false;
+    state.skills.forEach(function(s){
+      if (!s.id) { s.id = newId(); ch = true; }
+      if (s.v === 2) return;
+      var title = s.name || 'skill';
+      s.title = title;
+      s.body = s.body || s.text || '';
+      s.name = uniqName(slug(title) || 'skill', s.id);
+      s.description = s.description || one(title + (s.kw ? '. ' + s.kw : '') + '. ' + s.body, 300);
+      s.mode = s.always ? 'always' : 'auto';
+      s.files = Array.isArray(s.files) ? s.files : [];
+      s.extra = s.extra || '';
+      delete s.text; delete s.always; s.v = 2; ch = true;
+    });
+    if (ch) { try { save(); } catch (e) {} }
+    return state.skills;
+  }
+
+  /* ---------- SKILL.md: frontmatter ---------- */
+  function unq(v){
+    var m;
+    if ((m = v.match(/^"([\s\S]*)"$/))) { try { return JSON.parse(v); } catch (e) { return m[1]; } }
+    if ((m = v.match(/^'([\s\S]*)'$/))) return m[1].replace(/''/g, "'");
+    return v;
+  }
+  function parseFM(src){
+    src = String(src || '').replace(/^\uFEFF/, '').replace(/\r\n?/g, '\n');
+    var m = src.match(/^---\n([\s\S]*?)\n---[ \t]*(?:\n|$)/);
+    if (!m) return { fm:{}, body:src, extra:'' };
+    var lines = m[1].split('\n'), fm = {}, extra = [], i = 0;
+    while (i < lines.length) {
+      var ln = lines[i], k = ln.match(/^([A-Za-z_][\w-]*)\s*:\s*(.*)$/);
+      i++;
+      if (!k) continue;
+      var key = k[1], val = k[2].trim(), block = [ln], cont = [];
+      while (i < lines.length && (/^[ \t]/.test(lines[i]) || lines[i].trim() === '')) { cont.push(lines[i]); block.push(lines[i]); i++; }
+      while (cont.length && !cont[cont.length - 1].trim()) { cont.pop(); block.pop(); }
+      if (key !== 'name' && key !== 'description') { extra.push(block.join('\n')); continue; }
+      if (/^[>|][+-]?$/.test(val)) {
+        var parts = cont.map(function(l){ return l.replace(/^[ \t]+/, ''); });
+        val = val.charAt(0) === '>' ? parts.join(' ').replace(/\s+/g, ' ').trim() : parts.join('\n').trim();
+      } else {
+        if (cont.length) val = (val + ' ' + cont.map(function(l){ return l.trim(); }).join(' ')).trim();
+        val = unq(val);
+      }
+      fm[key] = val;
+    }
+    return { fm:fm, body:src.slice(m[0].length).replace(/^\n+/, ''), extra:extra.join('\n') };
+  }
+  function yq(s){
+    s = String(s || '');
+    return (/^[A-Za-z0-9][^\n:#"'`{}\[\]&*!|>%@,]*$/.test(s) && !/\s$/.test(s) && !/^(true|false|null|yes|no|on|off|~)$/i.test(s)) ? s : JSON.stringify(s);
+  }
+  function skillMd(s){
+    var d = String(s.description || '').replace(/[<>]/g, '').replace(/\s+/g, ' ').trim();
+    return '---\nname: ' + s.name + '\ndescription: ' + yq(d) + '\n' + (s.extra ? String(s.extra).replace(/\n+$/, '') + '\n' : '') + '---\n\n' + String(s.body || '').replace(/^\n+/, '') + '\n';
+  }
+  function mk(p, fb){
+    var body = String(p.body || '').trim(), desc = String(p.fm.description || '').replace(/\s+/g, ' ').trim();
+    if (!desc) desc = one(body.replace(/^#+\s*/gm, ''), 300);
+    var name = slug(p.fm.name || fb) || 'skill';
+    return { id:null, v:2, name:name, title:name, description:desc.slice(0, LIM.desc), kw:'', mode:'auto', body:body.slice(0, LIM.body), files:[], extra:p.extra || '', on:true };
+  }
+
+  /* ---------- окно ---------- */
+  function blank(){ return { id:null, v:2, name:'', title:'', description:'', kw:'', mode:'auto', body:TPL, files:[], extra:'', on:true }; }
+  function sync(){
+    if (!editing || !$('skName')) return;
+    editing.name = $('skName').value; editing.description = $('skDesc').value; editing.kw = $('skKw').value;
+    editing.mode = $('skMode').value; editing.body = $('skText').value;
+  }
+  function renderList(){
+    var L = list(), on = L.filter(function(s){ return s.on !== false; }).length, h = '';
+    h += '<div style="font-size:13px;color:#93969b;line-height:1.5;margin-bottom:12px">Навык — папка с <b>SKILL.md</b> (имя, описание, инструкции) и файлами. Модель всегда видит только короткое описание; полный текст подключается, когда сообщение подходит по теме или ты пишешь <b>@имя</b>. Формат <b>.skill</b> как в Claude.' + (L.length ? ' Включено: ' + on + ' из ' + L.length + '.' : '') + '</div>';
+    h += '<button class="tm-add" onclick="skAdd()">＋ Создать навык</button>';
+    h += '<div class="row2"><button class="btn-sm" onclick="skImport()">📥 Импорт .skill</button><button class="btn-sm" style="background:#26282b" onclick="skExportAll()">📤 Экспорт всех</button></div>';
+    L.forEach(function(s){
+      var badge = s.mode === 'always' ? ' · всегда' : (s.mode === 'manual' ? ' · только @' + s.name : '') + ((s.files || []).length ? ' · файлов: ' + s.files.length : '');
+      if (s.mode === 'always' && (s.files || []).length) badge += ' · файлов: ' + s.files.length;
+      h += '<div class="pitem"><input type="checkbox"' + (s.on !== false ? ' checked' : '') + ' onchange="skToggle(\'' + s.id + '\',this.checked)">' +
+           '<div class="pn" onclick="skEdit(\'' + s.id + '\')"><b>' + E(s.name) + '</b><small>' + E(one(s.description, 70) + badge) + '</small></div>' +
+           '<button class="mini" onclick="skExport(\'' + s.id + '\')">📤</button>' +
+           '<button class="mini off" onclick="skDel(\'' + s.id + '\')">🗑</button></div>';
+    });
+    if (!L.length) h += '<div style="font-size:13px;color:#93969b;text-align:center;padding:14px 0">Пока пусто. Создай навык или импортируй .skill.</div>';
+    return h;
+  }
+  function renderEdit(){
+    var e = editing, h = '';
+    h += '<span class="lbl">Имя (a-z, 0-9, дефис). Вызов в чате: @имя</span>';
+    h += '<div class="field"><input id="skName" value="' + E(e.name) + '" placeholder="minecraft-bedrock-addons" autocomplete="off" autocapitalize="off"></div>';
+    h += '<span class="lbl">Описание: что делает и КОГДА применять (до пояснения модель видит только это)</span>';
+    h += '<textarea id="skDesc" rows="3" placeholder="Пиши Bedrock-аддоны на JS. Применять, когда просят аддон, manifest.json, behavior/resource pack…">' + E(e.description) + '</textarea>';
+    h += '<span class="lbl">Доп. слова-триггеры через запятую (необязательно, только в этом приложении)</span>';
+    h += '<div class="field"><input id="skKw" value="' + E(e.kw) + '" placeholder="аддон, bedrock" autocomplete="off"></div>';
+    h += '<span class="lbl">Когда подключать</span>';
+    h += '<div class="field"><select id="skMode" style="width:100%;background:#26282b;color:#fff;border:0;border-radius:8px;font:inherit;padding:10px">' +
+         [['auto','Авто — по теме сообщения или @имя'],['always','Всегда'],['manual','Только вручную — @имя']].map(function(o){ return '<option value="' + o[0] + '"' + (e.mode === o[0] ? ' selected' : '') + '>' + o[1] + '</option>'; }).join('') + '</select></div>';
+    h += '<span class="lbl">SKILL.md — инструкции</span>';
+    h += '<textarea id="skText" rows="12">' + E(e.body) + '</textarea>';
+    h += '<span class="lbl" style="margin-top:10px">Файлы навыка (references/, scripts/, assets/ — текстовые; подключаются, если подходят запросу)</span>';
+    (e.files || []).forEach(function(f, i){
+      h += '<div class="pitem"><div class="pn" onclick="skFileEdit(' + i + ')"><b>' + E(f.path) + '</b><small>' + f.text.length + ' симв.</small></div><button class="mini off" onclick="skFileDel(' + i + ')">🗑</button></div>';
+    });
+    h += '<button class="tm-add" onclick="skFileAdd()">＋ Файл</button>';
+    h += '<div class="row2"><button class="btn-sm" onclick="skSave()">💾 Сохранить</button><button class="btn-sm" style="background:#26282b" onclick="skCancel()">Отмена</button></div>';
+    h += '<div class="row2"><button class="btn-sm" style="background:#26282b" onclick="skExportDraft(false)">⬇️ Скачать .skill</button><button class="btn-sm" style="background:#26282b" onclick="skExportDraft(true)">↗️ Поделиться</button></div>';
+    return h;
+  }
+  function renderFile(){
+    var h = '<span class="lbl">Путь внутри навыка</span>';
+    h += '<div class="field"><input id="skFPath" value="' + E(fileEd.path) + '" autocomplete="off" autocapitalize="off"></div>';
+    h += '<span class="lbl">Содержимое</span><textarea id="skFText" rows="14">' + E(fileEd.text) + '</textarea>';
+    h += '<div class="row2"><button class="btn-sm" onclick="skFileOk()">✔ Готово</button><button class="btn-sm" style="background:#26282b" onclick="skFileCancel()">Отмена</button></div>';
+    return h;
+  }
+  function render(){
+    var b = $('skillBody'); if (!b) return;
+    b.innerHTML = fileEd ? renderFile() : (editing ? renderEdit() : renderList());
+  }
+  window.openSkills = function(){ editing = null; fileEd = null; render(); $('skillOverlay').classList.add('open'); try { if (typeof closeDrawer === 'function') closeDrawer(); } catch (e) {} };
+  window.closeSkills = function(){ $('skillOverlay').classList.remove('open'); };
+  window.skAdd = function(){ editing = blank(); fileEd = null; render(); };
+  window.skEdit = function(id){ var s = list().find(function(x){ return x.id === id; }); if (s) { editing = clone(s); fileEd = null; render(); } };
+  window.skCancel = function(){ editing = null; fileEd = null; render(); };
+  window.skToggle = function(id, v){ var s = list().find(function(x){ return x.id === id; }); if (s) { s.on = !!v; save(); render(); } };
+  window.skDel = function(id){ if (!confirm('Удалить навык?')) return; state.skills = list().filter(function(x){ return x.id !== id; }); save(); render(); };
+  window.skFileAdd = function(){ sync(); fileEd = { i:-1, path:'references/notes.md', text:'' }; render(); };
+  window.skFileEdit = function(i){ sync(); var f = editing.files[i]; if (f) { fileEd = { i:i, path:f.path, text:f.text }; render(); } };
+  window.skFileDel = function(i){ sync(); editing.files.splice(i, 1); render(); };
+  window.skFileCancel = function(){ fileEd = null; render(); };
+  window.skFileOk = function(){
+    var p = cleanPath($('skFPath').value), t = $('skFText').value;
+    if (!p || /^skill\.md$/i.test(p)) { T('Нужен путь вида references/файл.md'); return; }
+    if (editing.files.some(function(f, k){ return f.path === p && k !== fileEd.i; })) { T('Файл с таким путём уже есть'); return; }
+    if (t.length > LIM.file) { T('Файл больше ' + LIM.file + ' символов'); return; }
+    if (fileEd.i < 0 && editing.files.length >= LIM.files) { T('Не больше ' + LIM.files + ' файлов в навыке'); return; }
+    var f = { path:p, text:t };
+    if (fileEd.i >= 0) editing.files[fileEd.i] = f; else editing.files.push(f);
+    fileEd = null; render();
+  };
+  window.skSave = function(){
+    sync();
+    var e = editing, L = list(), name = slug(e.name || e.title);
+    if (!name) { T('Укажи имя латиницей'); return; }
+    if (L.some(function(x){ return x.name === name && x.id !== e.id; })) { T('Навык с таким именем уже есть'); return; }
+    var body = String(e.body || '').trim();
+    if (!body) { T('Напиши инструкции навыка'); return; }
+    if (body.length > LIM.body) { T('SKILL.md длиннее ' + LIM.body + ' символов'); return; }
+    var total = body.length; (e.files || []).forEach(function(f){ total += f.text.length; });
+    if (total > LIM.total) { T('Навык слишком большой (' + total + ' > ' + LIM.total + ' символов)'); return; }
+    var desc = String(e.description || '').replace(/\s+/g, ' ').trim() || one(body.replace(/^#+\s*/gm, ''), 200);
+    if (desc.length > LIM.desc) { T('Описание длиннее ' + LIM.desc + ' символов'); return; }
+    e.name = name; e.description = desc; e.body = body; e.v = 2; e.title = e.title || name;
+    if (e.id) { var i = L.findIndex(function(x){ return x.id === e.id; }); if (i > -1) L[i] = e; else L.push(e); }
+    else { e.id = newId(); L.push(e); }
+    save(); editing = null; render(); T('✅ Навык сохранён');
+  };
+
+  /* ---------- экспорт .skill ---------- */
+  function bundle(arr){
+    var enc = new TextEncoder(), files = [];
+    arr.forEach(function(s){
+      files.push({ name:s.name + '/SKILL.md', data:enc.encode(skillMd(s)) });
+      (s.files || []).forEach(function(f){ files.push({ name:s.name + '/' + f.path, data:enc.encode(f.text) }); });
+    });
+    return makeZip(files);
+  }
+  async function outBlob(blob, fn, share){
+    var ok = false, order = share ? ['share', 'save'] : ['save', 'share'];
+    for (var i = 0; i < order.length && !ok; i++) ok = order[i] === 'share' ? await shareBlob(blob, fn) : saveBlob(blob, fn);
+    T(ok ? '📤 ' + fn : 'Не удалось сохранить файл');
+  }
+  window.skExport = function(id){ var s = list().find(function(x){ return x.id === id; }); if (s) outBlob(bundle([s]), s.name + '.skill', true); };
+  window.skExportAll = function(){ var L = list(); if (!L.length) { T('Нет навыков'); return; } outBlob(bundle(L), 'skills-bundle.skill', true); };
+  window.skExportDraft = function(share){
+    sync(); var e = clone(editing); e.name = slug(e.name || e.title);
+    if (!e.name || !String(e.body || '').trim()) { T('Сначала заполни имя и инструкции'); return; }
+    e.description = String(e.description || '').trim() || one(e.body, 200);
+    outBlob(bundle([e]), e.name + '.skill', !!share);
+  };
+
+  /* ---------- импорт .skill / .zip / SKILL.md ---------- */
+  function junk(n){ return /(^|\/)(__MACOSX|\.git|node_modules)(\/|$)/.test(n) || /(^|\/)(\.DS_Store|Thumbs\.db)$/i.test(n); }
+  async function parseZip(file){
+    var all = await zipRead(file), ents = all.filter(function(z){ return !z.name.endsWith('/') && !junk(z.name); }), res = [], skipped = 0;
+    var roots = ents.filter(function(z){ return /(^|\/)SKILL\.md$/i.test(z.name); });
+    if (!roots.length) throw new Error('в архиве нет SKILL.md');
+    var prefixes = roots.map(function(z){ return z.name.replace(/SKILL\.md$/i, ''); });
+    for (var r = 0; r < roots.length; r++) {
+      var pre = prefixes[r], md = new TextDecoder().decode(await zipData(file, roots[r]));
+      var sk = mk(parseFM(md), pre ? pre.replace(/\/$/, '').split('/').pop() : file.name.replace(/\.[^.]+$/, '')), total = md.length;
+      var mine = ents.filter(function(z){
+        if (z === roots[r] || z.name.indexOf(pre) !== 0) return false;
+        return !prefixes.some(function(q){ return q.length > pre.length && z.name.indexOf(q) === 0; });
+      });
+      for (var k = 0; k < mine.length; k++) {
+        var z = mine[k], rel = cleanPath(z.name.slice(pre.length));
+        if (!rel) continue;
+        if (sk.files.length >= LIM.files || z.us > LIM.file * 4) { skipped++; continue; }
+        var txt;
+        try { txt = DEC.decode(await zipData(file, z)); } catch (e) { skipped++; continue; }
+        if (txt.indexOf('\u0000') > -1 || txt.length > LIM.file || total + txt.length > LIM.total) { skipped++; continue; }
+        total += txt.length; sk.files.push({ path:rel, text:txt });
+      }
+      res.push(sk);
+    }
+    return { skills:res, skipped:skipped };
+  }
+  function upsert(sk){
+    var L = list(), ex = L.find(function(x){ return x.name === sk.name; });
+    if (ex) {
+      if (confirm('Навык «' + sk.name + '» уже есть. Заменить? (Отмена — добавить копией)')) { sk.id = ex.id; sk.on = ex.on; sk.kw = ex.kw || sk.kw; sk.mode = ex.mode || sk.mode; Object.assign(ex, sk); return 'replaced'; }
+      sk.name = uniqName(sk.name, null);
+    }
+    sk.id = newId(); L.push(sk); return 'added';
+  }
+  async function importAll(files){
+    var added = [], skipped = 0, nf = 0;
+    for (var i = 0; i < files.length; i++) {
+      var f = files[i];
+      try {
+        var r = /\.(md|markdown|txt)$/i.test(f.name) ? { skills:[mk(parseFM(await f.text()), f.name.replace(/\.[^.]+$/, ''))], skipped:0 } : await parseZip(f);
+        r.skills.forEach(function(s){ var how = upsert(s); added.push(s.name + (how === 'replaced' ? ' ↻' : '')); nf += s.files.length; });
+        skipped += r.skipped;
+      } catch (e) { T('❌ ' + f.name + ': ' + ((e && e.message) || e)); }
+    }
+    if (added.length) { save(); render(); T('✅ Навыки: ' + added.join(', ') + (nf ? ' · файлов: ' + nf : '') + (skipped ? ' · пропущено бинарных/больших: ' + skipped : '')); }
+  }
+  window.skImport = function(){
+    var i = document.createElement('input'); i.type = 'file'; i.multiple = true; i.style.display = 'none';
+    i.onchange = function(){ var a = Array.prototype.slice.call(i.files || []); i.remove(); if (a.length) importAll(a); };
+    document.body.appendChild(i); i.click();
+  };
+
+  /* ---------- подбор и подмешивание в запрос ---------- */
+  function ptxt(p){ return (p || []).map(function(x){ return (x && (x.text || '')) || ''; }).join(' '); }
+  function userMsgs(j){
+    var a = [];
+    if (Array.isArray(j.messages)) j.messages.forEach(function(m){ if (m && m.role === 'user') a.push(typeof m.content === 'string' ? m.content : (Array.isArray(m.content) ? ptxt(m.content) : '')); });
+    else if (Array.isArray(j.contents)) j.contents.forEach(function(m){ if (m && (m.role === 'user' || !m.role)) a.push(ptxt(m.parts)); });
+    return a;
+  }
+  function pickSkills(L, msgs){
+    var q = msgs.slice(-2).join(' '), last = msgs.length ? msgs[msgs.length - 1] : '', qs = toSet(q), named = {}, forced = [], auto = [], m;
+    var re = /(?:^|[\s(])[@\/]([a-z0-9][a-z0-9-]{1,63})(?=$|[\s.,!?;:)])/gi;
+    while ((m = re.exec(last))) named[m[1].toLowerCase()] = 1;
+    L.forEach(function(s){
+      if (named[s.name]) { forced.push({ s:s, sc:1000 }); return; }
+      if (s.mode === 'manual') return;
+      if (s.mode === 'always') { auto.push({ s:s, sc:500 }); return; }
+      var nh = hits(s.name.replace(/-/g, ' ') + ' ' + (s.title || ''), qs) + hits(s.kw, qs), dh = hits(s.description, qs), bh = hits(s.body, qs);
+      if (nh >= 1 || dh >= 2 || bh >= 4) auto.push({ s:s, sc:4 * nh + 2 * dh + 0.5 * Math.min(bh, 8) });
+    });
+    auto.sort(function(a, b){ return b.sc - a.sc; });
+    return forced.concat(auto.slice(0, Math.max(0, LIM.active - forced.length))).map(function(x){ return x.s; });
+  }
+  function build(L, act, q){
+    var qs = toSet(q), ql = String(q).toLowerCase(), isAct = {}, t = '\n\n=== SKILLS ===\n', used = [];
+    act.forEach(function(s){ isAct[s.id] = 1; });
+    var cat = L.filter(function(s){ return s.mode !== 'manual' && !isAct[s.id]; }).slice(0, LIM.cat);
+    if (cat.length) {
+      var c = 'Other available skills (name: description). If the request clearly fits one and its instructions are not loaded below, tell the user to call it by writing @name.\n', add = false;
+      cat.forEach(function(s){ var ln = '- ' + s.name + ': ' + one(s.description, LIM.catLine) + '\n'; if (c.length + ln.length <= LIM.catChars) { c += ln; add = true; } });
+      if (add) t += c + '\n';
+    }
+    for (var i = 0; i < act.length; i++) {
+      var s = act[i], head = '--- ACTIVE SKILL: ' + s.name + ' ---\nFollow these instructions for this task.\n';
+      var room = LIM.ctx - t.length - head.length - 40;
+      if (room < 400 && used.length) break;
+      var body = String(s.body || ''), part = head + (body.length > room ? body.slice(0, Math.max(room, 400)) + '\n[...truncated]' : body) + '\n', fl = s.files || [];
+      if (fl.length) {
+        part += 'Skill files: ' + fl.map(function(f){ return f.path; }).join(', ') + '\n';
+        var rr = fl.map(function(f){
+          return { f:f, sc:hits(f.path.replace(/[\/._-]/g, ' '), qs) * 3 + Math.min(hits(f.text, qs), 6) + (ql.indexOf(f.path.toLowerCase()) > -1 ? 10 : 0) };
+        }).filter(function(x){ return x.sc >= 3; }).sort(function(a, b){ return b.sc - a.sc; });
+        var rb = Math.min(LIM.res, LIM.ctx - t.length - part.length);
+        rr.forEach(function(x){
+          if (rb < 300) return;
+          var tx = x.f.text.length > rb ? x.f.text.slice(0, rb) + '\n[...]' : x.f.text;
+          part += '\n[file: ' + x.f.path + ']\n' + tx + '\n'; rb -= tx.length;
+        });
+      }
+      t += part + '\n'; used.push(s.name);
+    }
+    return (used.length || t.indexOf('Other available') > -1) ? { text:t, names:used } : null;
+  }
+  function inject(j, add){
+    if (Array.isArray(j.messages)) {
+      if (typeof j.system === 'string') { j.system += add; return true; }
+      var m = j.messages.find(function(x){ return x && (x.role === 'system' || x.role === 'developer'); });
+      if (m) {
+        if (typeof m.content === 'string') m.content += add;
+        else if (Array.isArray(m.content)) m.content.push({ type:'text', text:add });
+        else m.content = add;
+      } else j.messages.unshift({ role:'system', content:add.trim() });
+      return true;
+    }
+    if (Array.isArray(j.contents)) {
+      var key = j.system_instruction ? 'system_instruction' : 'systemInstruction', si = j[key];
+      if (si && Array.isArray(si.parts)) si.parts.push({ text:add }); else j[key] = { parts:[{ text:add.trim() }] };
+      return true;
+    }
+    return false;
+  }
+  var origFetch = window.fetch;
+  window.fetch = function(input, init){
+    try {
+      if (init && typeof init.body === 'string' && /post/i.test(init.method || '') && init.body.indexOf('=== SKILLS ===') < 0 &&
+          (init.body.indexOf('"messages"') > -1 || init.body.indexOf('"contents"') > -1) && Array.isArray(state.skills) && state.skills.length) {
+        var L = list().filter(function(s){ return s.on !== false && String(s.body || '').trim(); });
+        if (L.length) {
+          var j = JSON.parse(init.body), msgs = userMsgs(j), act = pickSkills(L, msgs), bl = build(L, act, msgs.slice(-2).join(' '));
+          if (bl && inject(j, bl.text)) {
+            init = Object.assign({}, init, { body:JSON.stringify(j) });
+            if (bl.names.length && Date.now() - lastToast > 5000) { lastToast = Date.now(); T('🎓 Навыки: ' + bl.names.join(', ')); }
+          }
+        }
+      }
+    } catch (e) {}
+    return origFetch.call(this, input, init);
+  };
+})();
+</script>
 <!-- 🎓 Навыки (skills) -->
 <div class="overlay" id="skillOverlay">
   <div class="modal">
@@ -860,6 +1228,7 @@ body .boot-ring{background:conic-gradient(from 0deg,#d97757,#e8a58b,rgba(232,165
 /* 🎓 Навыки: свои инструкции «о чём и как писать код». Когда сообщение подходит по теме,
    текст навыка подмешивается в системную инструкцию запроса (DeepSeek и любая другая модель). */
 (function(){
+  if (window.__SKILLS_V2__) return;   // старая версия отключена: работает «Навыки v2» выше
   var MAX_USED = 3, MAX_CHARS = 8000, editing = null, lastToast = 0;
   var STOP = {};
   ['для','как','что','это','при','или','the','and','for','with','код','коды','писат','напиш','сдела','нужн','хочу','можно','надо','мне','есть','его','она','так','чтоб','чтобы','from','that','this','your'].forEach(function(w){ STOP[w] = 1; });
