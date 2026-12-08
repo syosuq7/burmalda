@@ -855,6 +855,30 @@ body .boot-ring{background:conic-gradient(from 0deg,#d97757,#e8a58b,rgba(232,165
    Если этот скрипт не запустится, работает старая версия ниже (флаг __SKILLS_V2__ ставится первым делом). */
 (function(){
   window.__SKILLS_V2__ = true;
+
+  /* @имя-навыка в строке ввода красным: прозрачный слой поверх textarea, видны только совпадения */
+  var hl = null, hlLast = '';
+  function paintMentions(){
+    try {
+      var ta = document.getElementById('input'); if (!ta) return;
+      if (!hl) {
+        hl = document.createElement('div'); hl.setAttribute('aria-hidden', 'true');
+        ta.parentNode.style.position = 'relative'; ta.parentNode.appendChild(hl);
+        ta.addEventListener('input', paintMentions); ta.addEventListener('scroll', paintMentions);
+      }
+      var names = {}; (state.skills || []).forEach(function(s){ names[s.name] = 1; });
+      var html = E(ta.value).replace(/(^|[\s(])([@\/])([a-z0-9][a-z0-9-]{1,63})(?=$|[\s.,!?;:)])/gi, function(m, a, b, n){
+        return names[n.toLowerCase()] ? a + '<span style="color:#ff5a5a">' + b + n + '</span>' : m;
+      });
+      var cs = getComputedStyle(ta);
+      ['fontFamily','fontSize','fontWeight','fontStyle','letterSpacing','lineHeight','textAlign','textIndent','textTransform','paddingTop','paddingRight','paddingBottom','paddingLeft','borderTopWidth','borderRightWidth','borderBottomWidth','borderLeftWidth','wordSpacing'].forEach(function(k){ hl.style[k] = cs[k]; });
+      Object.assign(hl.style, { position:'absolute', pointerEvents:'none', overflow:'hidden', whiteSpace:'pre-wrap', overflowWrap:'break-word', boxSizing:'border-box', borderStyle:'solid', borderColor:'transparent', color:'transparent',
+        left:ta.offsetLeft + 'px', top:ta.offsetTop + 'px', width:(ta.clientWidth + parseFloat(cs.borderLeftWidth) + parseFloat(cs.borderRightWidth)) + 'px', height:ta.offsetHeight + 'px' });
+      if (html !== hlLast) { hl.innerHTML = html; hlLast = html; }
+      hl.scrollTop = ta.scrollTop;
+    } catch (e) {}
+  }
+  setInterval(paintMentions, 250);   /* ловит и программную очистку поля после отправки */
   var LIM = { body:100000, desc:1024, files:500, file:400000, total:4000000, ctx:30000, res:12000, active:3, cat:40, catChars:1500, catLine:160 };
   var editing = null, fileEd = null, lastToast = 0;
   var STOP = {};
