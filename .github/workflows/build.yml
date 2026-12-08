@@ -143,7 +143,10 @@ jobs:
                       public void run() {
                           try {
                               File f = new File(getContext().getCacheDir(), "MultiLLM.apk");
+                              if (f.exists()) f.delete();
                               HttpURLConnection c = (HttpURLConnection) new URL(url).openConnection();
+                              c.setUseCaches(false);
+                              c.setRequestProperty("Cache-Control", "no-cache");
                               c.setConnectTimeout(20000);
                               c.setReadTimeout(30000);
                               c.connect();
