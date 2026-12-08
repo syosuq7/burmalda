@@ -4156,6 +4156,7 @@ function thinkOffBody(p) {
     const u0 = String(p.baseUrl || '').toLowerCase(), m0 = String(p.model || '').toLowerCase();
     if (/openrouter\.ai/.test(u0)) return { include_reasoning:true };
     if (/groq\.com/.test(u0)) return /gpt-oss/.test(m0) ? { include_reasoning:true } : /qwen3|deepseek-r1|r1-distill|qwq/.test(m0) ? { reasoning_format:'parsed' } : {};
+    if (/deepseek|mimo/.test(m0) || /deepseek\.com|tokenharbor\.ai/.test(u0)) return { thinking:{ type:'enabled' } };   // DeepSeek V4 / MiMo / TokenHarbor: так включается «мышление», рассуждения придут в reasoning_content
     return {};
   }
   const u = String(p.baseUrl || '').toLowerCase(), m = String(p.model || '').toLowerCase();
