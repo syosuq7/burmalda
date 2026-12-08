@@ -855,7 +855,7 @@ body .boot-ring{background:conic-gradient(from 0deg,#d97757,#e8a58b,rgba(232,165
    Если этот скрипт не запустится, работает старая версия ниже (флаг __SKILLS_V2__ ставится первым делом). */
 (function(){
   window.__SKILLS_V2__ = true;
-  var LIM = { body:40000, desc:1024, files:24, file:40000, total:120000, ctx:9000, res:4000, active:3, cat:40, catChars:1500, catLine:160 };
+  var LIM = { body:100000, desc:1024, files:500, file:400000, total:4000000, ctx:30000, res:12000, active:3, cat:40, catChars:1500, catLine:160 };
   var editing = null, fileEd = null, lastToast = 0;
   var STOP = {};
   ['для','как','что','это','при','или','the','and','for','with','код','коды','писат','напиш','сдела','нужн','хочу','можно','надо','мне','есть','его','она','так','чтоб','чтобы','from','that','this','your','use','used','using','when','also','user','users','files','file','help','task','creat','need','needs','такж','когда','файл','файлы'].forEach(function(w){ STOP[w] = 1; });
@@ -909,6 +909,27 @@ body .boot-ring{background:conic-gradient(from 0deg,#d97757,#e8a58b,rgba(232,165
     if (ch) { try { save(); } catch (e) {} }
     return state.skills;
   }
+
+  /* ---------- файлы навыков лежат в IndexedDB: в localStorage большой навык не помещается ---------- */
+  var ready = null;
+  function slim(){ return this.map(function(s){ return Object.assign({}, s, { files:[] }); }); }
+  function hydrate(){
+    return ready || (ready = idbGet('skillFiles').then(function(map){
+      (state.skills || []).forEach(function(s){ if (map && map[s.id] && !(s.files || []).length) s.files = map[s.id]; });
+    }));
+  }
+  async function persist(){
+    try {
+      await hydrate();
+      var map = {}; list().forEach(function(s){ map[s.id] = s.files || []; });
+      await idbSet('skillFiles', map);
+      state.skills.toJSON = slim;
+      localStorage.setItem('multillm', JSON.stringify(state));
+    } catch (e) { T('⚠️ Навык не сохранился: ' + ((e && e.message) || e)); }
+  }
+  window.addEventListener('load', function(){
+    hydrate().then(function(){ if ((state.skills || []).some(function(s){ return (s.files || []).length; })) return persist(); }).catch(function(){});
+  });
 
   /* ---------- SKILL.md: frontmatter ---------- */
   function unq(v){
@@ -1017,8 +1038,8 @@ body .boot-ring{background:conic-gradient(from 0deg,#d97757,#e8a58b,rgba(232,165
   window.skAdd = function(){ editing = blank(); fileEd = null; render(); };
   window.skEdit = function(id){ var s = list().find(function(x){ return x.id === id; }); if (s) { editing = clone(s); fileEd = null; render(); } };
   window.skCancel = function(){ editing = null; fileEd = null; render(); };
-  window.skToggle = function(id, v){ var s = list().find(function(x){ return x.id === id; }); if (s) { s.on = !!v; save(); render(); } };
-  window.skDel = function(id){ if (!confirm('Удалить навык?')) return; state.skills = list().filter(function(x){ return x.id !== id; }); save(); render(); };
+  window.skToggle = function(id, v){ var s = list().find(function(x){ return x.id === id; }); if (s) { s.on = !!v; persist(); render(); } };
+  window.skDel = function(id){ if (!confirm('Удалить навык?')) return; state.skills = list().filter(function(x){ return x.id !== id; }); persist(); render(); };
   window.skFileAdd = function(){ sync(); fileEd = { i:-1, path:'references/notes.md', text:'' }; render(); };
   window.skFileEdit = function(i){ sync(); var f = editing.files[i]; if (f) { fileEd = { i:i, path:f.path, text:f.text }; render(); } };
   window.skFileDel = function(i){ sync(); editing.files.splice(i, 1); render(); };
@@ -1048,7 +1069,7 @@ body .boot-ring{background:conic-gradient(from 0deg,#d97757,#e8a58b,rgba(232,165
     e.name = name; e.description = desc; e.body = body; e.v = 2; e.title = e.title || name;
     if (e.id) { var i = L.findIndex(function(x){ return x.id === e.id; }); if (i > -1) L[i] = e; else L.push(e); }
     else { e.id = newId(); L.push(e); }
-    save(); editing = null; render(); T('✅ Навык сохранён');
+    persist(); editing = null; render(); T('✅ Навык сохранён');
   };
 
   /* ---------- экспорт .skill ---------- */
@@ -1080,6 +1101,8 @@ body .boot-ring{background:conic-gradient(from 0deg,#d97757,#e8a58b,rgba(232,165
     var all = await zipRead(file), ents = all.filter(function(z){ return !z.name.endsWith('/') && !junk(z.name); }), res = [], skipped = 0;
     var roots = ents.filter(function(z){ return /(^|\/)SKILL\.md$/i.test(z.name); });
     if (!roots.length) throw new Error('в архиве нет SKILL.md');
+    var all_ = roots.map(function(z){ return z.name.replace(/SKILL\.md$/i, ''); });
+    roots = roots.filter(function(z, i){ return !all_.some(function(q){ return q.length < all_[i].length && all_[i].indexOf(q) === 0; }); });
     var prefixes = roots.map(function(z){ return z.name.replace(/SKILL\.md$/i, ''); });
     for (var r = 0; r < roots.length; r++) {
       var pre = prefixes[r], md = new TextDecoder().decode(await zipData(file, roots[r]));
@@ -1110,6 +1133,7 @@ body .boot-ring{background:conic-gradient(from 0deg,#d97757,#e8a58b,rgba(232,165
     sk.id = newId(); L.push(sk); return 'added';
   }
   async function importAll(files){
+    await hydrate().catch(function(){});
     var added = [], skipped = 0, nf = 0;
     for (var i = 0; i < files.length; i++) {
       var f = files[i];
@@ -1119,7 +1143,7 @@ body .boot-ring{background:conic-gradient(from 0deg,#d97757,#e8a58b,rgba(232,165
         skipped += r.skipped;
       } catch (e) { T('❌ ' + f.name + ': ' + ((e && e.message) || e)); }
     }
-    if (added.length) { save(); render(); T('✅ Навыки: ' + added.join(', ') + (nf ? ' · файлов: ' + nf : '') + (skipped ? ' · пропущено бинарных/больших: ' + skipped : '')); }
+    if (added.length) { await persist(); render(); T('✅ Навыки: ' + added.join(', ') + (nf ? ' · файлов: ' + nf : '') + (skipped ? ' · пропущено бинарных/больших: ' + skipped : '')); }
   }
   window.skImport = function(){
     var i = document.createElement('input'); i.type = 'file'; i.multiple = true; i.style.display = 'none';
