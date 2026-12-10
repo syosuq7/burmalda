@@ -8229,11 +8229,42 @@ button{touch-action:manipulation}
   }
 
   /* ---------- музыка, воспроизведение, запись ---------- */
+  /* Встроенные звуки (без интернета): builtin:cozy | calm | upbeat | space | rain | fire. 16 с, бесшовный цикл. */
+  async function synth(name) {
+    const SR = 22050, L = 16, OC = window.OfflineAudioContext || window.webkitOfflineAudioContext;
+    const o = new OC(1, SR * L, SR), mix = o.createGain(); mix.gain.value = .55; mix.connect(o.destination);
+    let seed = 7; const rnd = () => (seed = (seed * 1664525 + 1013904223) >>> 0) / 4294967296;
+    const hz = m => 440 * Math.pow(2, (m - 69) / 12);
+    const tone = (f, t, d, type, v, to) => { const s = o.createOscillator(), g = o.createGain(); s.type = type || 'sine'; s.frequency.value = f; if (to) s.frequency.exponentialRampToValueAtTime(to, t + d); g.gain.setValueAtTime(0, t); g.gain.linearRampToValueAtTime(v, t + Math.min(.06, d / 3)); g.gain.exponentialRampToValueAtTime(.0001, t + d); s.connect(g); g.connect(mix); s.start(t); s.stop(t + d + .05); };
+    const nb = o.createBuffer(1, SR * L, SR), nd = nb.getChannelData(0); for (let i = 0; i < nd.length; i++) nd[i] = rnd() * 2 - 1;
+    const noise = (t, d, ft, fv, v, q) => { const s = o.createBufferSource(); s.buffer = nb; const f = o.createBiquadFilter(); f.type = ft; f.frequency.value = fv; if (q) f.Q.value = q; const g = o.createGain(); g.gain.setValueAtTime(v, t); g.gain.exponentialRampToValueAtTime(.0001, t + d); s.connect(f); f.connect(g); g.connect(mix); s.start(t, rnd() * 8, d + .05); };
+    const chords = [[53, 57, 60, 64], [52, 55, 59, 62], [50, 53, 57, 60], [48, 52, 55, 59]], pent = [72, 74, 76, 79, 81, 84];
+    if (name === 'rain') { const s = o.createBufferSource(); s.buffer = nb; s.loop = true; const f = o.createBiquadFilter(); f.type = 'bandpass'; f.frequency.value = 2500; f.Q.value = .5; const g = o.createGain(); g.gain.value = .5; s.connect(f); f.connect(g); g.connect(mix); s.start(); }
+    else if (name === 'fire') { const s = o.createBufferSource(); s.buffer = nb; s.loop = true; const f = o.createBiquadFilter(); f.type = 'lowpass'; f.frequency.value = 350; const g = o.createGain(); g.gain.value = .35; s.connect(f); f.connect(g); g.connect(mix); s.start(); for (let t = .2; t < L - .3; t += .12 + rnd() * .5) noise(t, .03 + rnd() * .05, 'highpass', 1800 + rnd() * 3000, .5 + rnd() * .5); }
+    else if (name === 'space') { chords.forEach((c, i) => c.forEach(n => { tone(hz(n - 12), i * 4, 4.2, 'sine', .1); tone(hz(n - 12) * 1.004, i * 4, 4.2, 'sine', .07); })); for (let t = 1; t < L - 2; t += 2.5 + rnd() * 2) tone(hz(pent[(rnd() * 6) | 0] + 12), t, 2.5, 'sine', .05); }
+    else if (name === 'upbeat') { const B = .5; for (let b = 0; b < L / B; b++) { const t = b * B; tone(130, t, .22, 'sine', .5, 45); noise(t + B / 2, .06, 'highpass', 7000, .18); const c = chords[((t / 4) | 0) % 4]; tone(hz(c[b % 4] + 12), t, .2, 'square', .06); tone(hz(c[(b + 2) % 4] + 12), t + B / 2, .2, 'square', .05); if (b % 8 === 0) tone(hz(c[0] - 12), t, 3.8, 'triangle', .2); } }
+    else if (name === 'calm') { chords.forEach((c, i) => c.forEach((n, k) => tone(hz(n), i * 4 + k * .25, 4.5 - k * .25, 'sine', .1))); for (let t = 2; t < L - 1; t += 3 + rnd() * 2) tone(hz(pent[(rnd() * 6) | 0]), t, 2, 'sine', .06); }
+    else { /* cozy (по умолчанию): lo-fi аккорды + нежная мелодия + потрескивание винила */
+      chords.forEach((c, i) => c.forEach((n, k) => { tone(hz(n), i * 4 + k * .04, 4, 'triangle', .1); }));
+      for (let i = 0; i < 4; i++) tone(hz(chords[i][0] - 12), i * 4, 3.8, 'sine', .22);
+      for (let b = 0; b < 16; b++) { if (b % 4 === 0) tone(120, b, .25, 'sine', .35, 50); if (b % 4 === 2) noise(b, .1, 'bandpass', 3000, .25, 1); }
+      for (let t = .5; t < L - 1; t += 1 + ((rnd() * 3) | 0) * .5) tone(hz(pent[(rnd() * 6) | 0]), t, 1.2, 'sine', .07);
+      for (let t = 0; t < L; t += .2 + rnd() * .4) noise(t, .015, 'highpass', 4000, .04);
+    }
+    return await o.startRendering();
+  }
   async function loadAudio(url) {
     if (url === audioUrl && audioBuf) return audioBuf;
-    const r = await fetch(url); if (!r.ok) throw new Error('HTTP ' + r.status);
-    const AC = window.AudioContext || window.webkitAudioContext, c = new AC();
-    audioBuf = await c.decodeAudioData(await r.arrayBuffer()); audioUrl = url; try { c.close(); } catch (_) {}
+    const m = /^(?:builtin|synth):\s*(\w+)/i.exec(url);
+    if (m) { audioBuf = await synth(m[1].toLowerCase()); audioUrl = url; return audioBuf; }
+    try {
+      const r = await fetch(url); if (!r.ok) throw new Error('HTTP ' + r.status);
+      const AC = window.AudioContext || window.webkitAudioContext, c = new AC();
+      audioBuf = await c.decodeAudioData(await r.arrayBuffer()); audioUrl = url; try { c.close(); } catch (_) {}
+    } catch (e) {
+      toast('⚠️ Ссылка не загрузилась (' + (e.message || e) + ') — включаю встроенную музыку');
+      audioBuf = await synth('cozy'); audioUrl = url;
+    }
     return audioBuf;
   }
   function stop() { playing = false; cancelAnimationFrame(raf); try { ctx && ctx.close(); } catch (_) {} ctx = null; }
@@ -8334,7 +8365,7 @@ button{touch-action:manipulation}
     return s;
   };
   window.videoProtoAdv = function () {
-    let s = `\nВИДЕО (2D + 3D на Three.js, монтаж жёсткими склейками): для ролика вызови В КОНЦЕ ответа <video>JSON</video> (один JSON; внутри можно любые символы, в т.ч. «<»; закрывай строго </video>). JSON: {"duration":1-60,"aspect":"16:9"|"9:16","bg":"#hex"|["#верх","#низ"],"audio":"прямая ссылка на .mp3 (найди через web_search/web_open, не выдумывай)","volume":0-1,"objects":[{"id","shape","color","x","y","z","size","rot","rx","rz","opacity","pose"}],"camera":{"x","y","z","lx","ly","lz","fov"},"actions":[{"t","d","id","x","y","z","size","rot","rx","rz","color","opacity","pose","ease":"linear|in|out|inout"}],"cuts":[{"t","fx":"none|flash|glitch|zoom|shake|dip","bg":"#hex","camera":{…новый ракурс},"set":[{"id","x","y","z","rot","pose","color"}]}],"texts":[{"t","d","text","x","y","size","color"}],"subs":[{"t","d","text"}]}.
+    let s = `\nЗВУК: поле "audio" = "builtin:cozy" | "builtin:calm" | "builtin:upbeat" | "builtin:space" | "builtin:rain" | "builtin:fire" (встроенные, работают всегда) или ПРЯМАЯ https-ссылка на .mp3 с открытым CORS (не выдумывай ссылки; если не загрузится — включится builtin:cozy). "volume" 0..1.\nВИДЕО (2D + 3D на Three.js, монтаж жёсткими склейками): для ролика вызови В КОНЦЕ ответа <video>JSON</video> (один JSON; внутри можно любые символы, в т.ч. «<»; закрывай строго </video>). JSON: {"duration":1-60,"aspect":"16:9"|"9:16","bg":"#hex"|["#верх","#низ"],"audio":"прямая ссылка на .mp3 (найди через web_search/web_open, не выдумывай)","volume":0-1,"objects":[{"id","shape","color","x","y","z","size","rot","rx","rz","opacity","pose"}],"camera":{"x","y","z","lx","ly","lz","fov"},"actions":[{"t","d","id","x","y","z","size","rot","rx","rz","color","opacity","pose","ease":"linear|in|out|inout"}],"cuts":[{"t","fx":"none|flash|glitch|zoom|shake|dip","bg":"#hex","camera":{…новый ракурс},"set":[{"id","x","y","z","rot","pose","color"}]}],"texts":[{"t","d","text","x","y","size","color"}],"subs":[{"t","d","text"}]}.
 actions плавно ведут свойства (d секунд); d:0 или "cut":true — мгновенно; pose переключается мгновенно в момент t; id:"camera" двигает камеру. 
 cuts — ЖЁСТКИЕ СКЛЕЙКИ (jump cut): в момент t кадр резко меняется — новый ракурс камеры, новые позы/позиции/цвета объектов, другой фон; fx — эффект на стыке (none = чистый резкий монтаж).
 2D-фигуры: circle|square|triangle|star|cube|ring; x,y,size — доли кадра 0..1. 3D-фигуры (рисует Three.js; x,y,z и size — метры, y вверх; камера по умолчанию (0,2,8) смотрит на (0,1,0), fov 50): box|sphere|cone|cylinder|torus|plane (земля: size=ширина, y=0)|tree|house|stars (небо, size≈60)|person (человек 1.8 м при size 1, y=0 — стоит на земле, лицом к +x при rot=0, rot — поворот вокруг вертикали). Позы person: idle|walk|run|fly|jump|wave|dance. rx/rz — наклон в градусах.
@@ -8345,7 +8376,7 @@ cuts — ЖЁСТКИЕ СКЛЕЙКИ (jump cut): в момент t кадр р
     return s;
   };
   window.videoProtoOld = function () {
-    let s = `\nВИДЕО: для ролика (фигуры, анимация, тексты, субтитры, музыка) вызови В КОНЦЕ ответа <video>JSON</video>. JSON: {"duration":1-60 с,"aspect":"16:9"|"9:16","bg":"#hex"|["#a","#b"],"audio":"прямая ссылка на .mp3 (найди через web_search/web_open, не выдумывай)","volume":0-1,"objects":[{"id","shape":"circle|square|triangle|star|cube|ring","color","x","y","size","rot","opacity"}],"actions":[{"t","d","id","x","y","size","rot","color","opacity"}] (плавно ведут свойства объекта к значениям),"texts":[{"t","d","text","x","y","size","color"}],"subs":[{"t","d","text"}]}. x,y,size — доли кадра 0..1, rot — градусы, t/d — секунды. Правка = новая сцена целиком. Без символа «<» в значениях.`;
+    let s = `\nЗВУК: поле "audio" = "builtin:cozy" | "builtin:calm" | "builtin:upbeat" | "builtin:space" | "builtin:rain" | "builtin:fire" (встроенные, работают всегда) или ПРЯМАЯ https-ссылка на .mp3 с открытым CORS (не выдумывай ссылки; если не загрузится — включится builtin:cozy). "volume" 0..1.\nВИДЕО: для ролика (фигуры, анимация, тексты, субтитры, музыка) вызови В КОНЦЕ ответа <video>JSON</video>. JSON: {"duration":1-60 с,"aspect":"16:9"|"9:16","bg":"#hex"|["#a","#b"],"audio":"прямая ссылка на .mp3 (найди через web_search/web_open, не выдумывай)","volume":0-1,"objects":[{"id","shape":"circle|square|triangle|star|cube|ring","color","x","y","size","rot","opacity"}],"actions":[{"t","d","id","x","y","size","rot","color","opacity"}] (плавно ведут свойства объекта к значениям),"texts":[{"t","d","text","x","y","size","color"}],"subs":[{"t","d","text"}]}. x,y,size — доли кадра 0..1, rot — градусы, t/d — секунды. Правка = новая сцена целиком. Без символа «<» в значениях.`;
     if (state.videoScene) { try { s += '\nТекущая сцена: ' + JSON.stringify(state.videoScene).slice(0, 3000); } catch (_) {} }
     return s;
   };
