@@ -7867,13 +7867,13 @@ button{touch-action:manipulation}
 
   /* ---------- сцена ---------- */
   /* ---------- 3D (Three.js) + жёсткие склейки (jump cut) ---------- */
-  const SH3 = ['box', 'sphere', 'cone', 'cylinder', 'torus', 'plane', 'person', 'tree', 'house', 'stars'];
+  const SH3 = ['box', 'sphere', 'cone', 'cylinder', 'torus', 'plane', 'person', 'tree', 'house', 'stars', 'custom'];
   const NUMP = ['x', 'y', 'z', 'size', 'rot', 'rx', 'rz', 'opacity', 'lx', 'ly', 'lz', 'fov'];
   const EASE = { linear: k => k, in: k => k * k, out: k => 1 - (1 - k) * (1 - k), inout: k => k < .5 ? 2 * k * k : 1 - Math.pow(-2 * k + 2, 2) / 2 };
   const is3 = o => SH3.includes(o.shape);
   const has3D = s => !!(s && s.objects.some(is3));
   const rad = d => d * Math.PI / 180;
-  let th = null, thP = null;
+  let th = null, thP = null, dsv = null;
 
   function loadThree() {
     if (window.THREE) return Promise.resolve(window.THREE);
@@ -7898,6 +7898,7 @@ button{touch-action:manipulation}
   }
   /* ---------- «режиссёр»: простой формат beats → полная 3D-сцена (чтобы слабые модели тоже делали нормальное видео) ---------- */
   const ENVS = {
+    room: { bg: ['#e8b878', '#c98a4a'], ground: '#9a6a3a', prop: 'none', pc: [], n: 0, room: 1 },
     forest: { bg: ['#7fb8e8', '#e3f3ff'], ground: '#3d6b3a', prop: 'tree', pc: ['#2f7a3c', '#276b34', '#3b8a45'], n: 14, extra: 'house' },
     night: { bg: ['#050a1f', '#1b2a4a'], ground: '#1f3a2a', prop: 'tree', pc: ['#1d4d32', '#16402a'], n: 12, stars: 1, extra: 'house' },
     city: { bg: ['#ff9a6b', '#3b2a5a'], ground: '#2b2d3a', prop: 'house', pc: ['#9aa3b5', '#c7b8a0', '#8c93a8', '#b5a38a'], n: 12 },
@@ -7905,20 +7906,42 @@ button{touch-action:manipulation}
     snow: { bg: ['#a8c4dc', '#eaf3fb'], ground: '#f4f8fb', prop: 'tree', pc: ['#cfe3ec', '#bcd5e0'], n: 12, extra: 'house' },
     space: { bg: ['#000000', '#0b0b2e'], ground: '#1a1a2e', prop: 'sphere', pc: ['#c96a3b', '#4f7fd1', '#d9c27a'], n: 5, stars: 1 }
   };
-  const POSES = ['idle', 'walk', 'run', 'fly', 'jump', 'wave', 'dance'], SHOTS = ['wide', 'close', 'side', 'low', 'back', 'top'], FXS = ['none', 'flash', 'glitch', 'zoom', 'shake', 'dip'];
+  const POSES = ['idle', 'walk', 'run', 'fly', 'jump', 'wave', 'dance'], SHOTS = ['wide', 'close', 'side', 'low', 'back', 'top'], FXS = ['none', 'flash', 'glitch', 'zoom', 'shake', 'dip', 'dissolve'];
+  function roomParts() {   // уютная комната из частей: стены, пол, ковёр, стол, монитор, кресло, стеллаж, растение, окно, пробковая доска
+    const P = [], bx = (x, y, z, sx, sy, sz, color, ex) => P.push(Object.assign({ shape: 'box', x, y, z, sx, sy, sz, color }, ex || {})), NL = { noline: 1 };
+    bx(0, -.1, 0, 30, .2, 26, '#9a6a3a', NL);                        // пол
+    for (let i = -6; i <= 6; i++) bx(i * 2, .005, 0, .05, .01, 26, '#7d5229', NL);   // швы досок
+    bx(-1, .02, 2, 9, .04, 5.5, '#b5472a', NL); bx(-1, .045, 2, 7.6, .02, 4.3, '#e9b44c', NL); bx(-1, .06, 2, 5.8, .02, 3.1, '#1f4f7a', NL);   // ковёр
+    bx(0, 3.5, -6.2, 30, 7, .3, '#d9a35f', NL); bx(-10, 3.5, 1, .3, 7, 14, '#cf9650', NL); bx(10.5, 3.5, 1, .3, 7, 14, '#cf9650', NL);   // стены
+    bx(0, .22, -6.0, 30, .44, .2, '#5a371c', NL);                    // плинтус
+    bx(4.5, 4, -6.0, 3.4, 3.4, .15, '#6b4423'); bx(4.5, 4, -5.9, 2.9, 2.9, .05, '#bfe3ff', { glow: 1 }); bx(4.5, 4, -5.85, .12, 2.9, .06, '#6b4423'); bx(4.5, 4, -5.85, 2.9, .12, .06, '#6b4423');   // окно
+    bx(0, 4, -6.0, 2.6, 2.1, .1, '#c28a4a'); bx(-.7, 4.4, -5.92, .55, .55, .02, '#fff176', NL); bx(.2, 4.2, -5.92, .55, .55, .02, '#f48fb1', NL); bx(.8, 3.7, -5.92, .55, .55, .02, '#80deea', NL);   // доска с записками
+    bx(-6, 1.6, -4.2, 4.4, .2, 2.2, '#a86a35'); bx(-7.7, .8, -4.2, 1.1, 1.6, 2, '#8a5427'); bx(-4.4, .8, -4.2, .2, 1.6, 2, '#8a5427');   // стол
+    for (let d = 0; d < 3; d++) bx(-7.7, .35 + d * .5, -3.18, .8, .12, .04, '#d9a35f', NL);   // ручки ящиков
+    bx(-6.6, 2.65, -4.7, 1.7, 1.3, .25, '#2a2a30'); bx(-6.6, 2.65, -4.56, 1.45, 1.05, .03, '#fff6d6', { glow: 1 });   // монитор
+    P.push({ shape: 'cylinder', x: -6.6, y: 1.9, z: -4.7, sx: .3, sy: .3, sz: .3, color: '#222222' }); bx(-6.2, 1.74, -3.7, 1.4, .08, .5, '#333333');   // подставка, клавиатура
+    bx(-4.6, 1.1, -2.4, 1.3, .15, 1.3, '#7a4a24'); bx(-4.6, 2.0, -3.0, 1.3, 1.6, .15, '#7a4a24'); P.push({ shape: 'cylinder', x: -4.6, y: .55, z: -2.4, sx: .2, sy: 1.1, sz: .2, color: '#222222' });   // кресло
+    bx(7.5, 3, -5.5, 3.8, 6, .9, '#6b4423');                         // стеллаж
+    const pal = ['#c0392b', '#2e6da4', '#e0b33a', '#3b8a45', '#7b4a9c', '#d9722c'];
+    for (let r = 0; r < 4; r++) { bx(7.5, .9 + r * 1.45, -5.0, 3.5, .12, .8, '#8a5a2f', NL); for (let i = 0; i < 6; i++) bx(6.2 + i * .5, 1.5 + r * 1.45 - (.3 - ((i * 7 + r * 3) % 5) * .06) / 2, -5.0, .35, .9 + ((i * 7 + r * 3) % 5) * .06, .6, pal[(i + r) % 6]); }
+    P.push({ shape: 'cylinder', x: 9, y: .4, z: -3, sx: .8, sy: .8, sz: .8, color: '#b5522a' }, { shape: 'sphere', x: 9, y: 1.3, z: -3, s: 1.1, color: '#3a8a3c' }, { shape: 'sphere', x: 8.7, y: 1.9, z: -3.1, s: .8, color: '#46a047' });   // растение
+    return P;
+  }
   function direct(j) {
-    const env = ENVS[String(j.env || 'forest').toLowerCase()] || ENVS.forest, vert = j.aspect === '9:16', K = vert ? .55 : 1;
+    const env = ENVS[String(j.env || (j.style === 'cozy' ? 'room' : 'forest')).toLowerCase()] || ENVS.forest, vert = j.aspect === '9:16', K = vert ? .55 : 1;
     let sd = 11; const rnd = () => (sd = (sd * 16807) % 2147483647) / 2147483647;
     const objs = [], acts = [], cuts = [], subs = [];
     if (env.stars) objs.push({ id: 'sky', shape: 'stars', size: 90, y: 10, color: '#ffffff' });
-    objs.push({ id: 'ground', shape: 'plane', size: 120, color: env.ground });
+    if (env.room) objs.push({ id: 'room', shape: 'custom', size: 1, parts: roomParts() }); else objs.push({ id: 'ground', shape: 'plane', size: 120, color: env.ground });
     for (let i = 0; i < env.n; i++) {
       const sp = env.prop === 'sphere', big = sp ? 8 + rnd() * 6 : env.prop === 'cone' ? 4 + rnd() * 5 : 2.5 + rnd() * 3;
       objs.push({ id: 'p' + i, shape: env.prop, x: -16 + 32 * (i + rnd() * .8) / env.n, y: sp ? 5 + rnd() * 10 : env.prop === 'cone' ? big / 2 : 0, z: sp ? -(25 + rnd() * 15) : -(3 + rnd() * 11), size: big, color: env.pc[i % env.pc.length] });
     }
     if (env.extra) objs.push({ id: 'hut', shape: env.extra, x: rnd() < .5 ? -9 : 9, z: -7, size: 4.5, color: '#d9c7a0' });
-    const hc = typeof j.hero === 'string' ? j.hero : (j.hero && j.hero.color) || '#3b82f6';
-    const hero = { id: 'hero', shape: 'person', color: hc, x: 0, y: 0, pose: 'idle' }; objs.push(hero);
+    (Array.isArray(j.props) ? j.props.slice(0, 12) : []).forEach((p, i) => { if (p && typeof p === 'object') objs.push(Object.assign({ id: 'u' + i }, p)); });   // свои объекты модели (shape:"custom" + parts)
+    const hc = typeof j.hero === 'string' ? j.hero : (j.hero && j.hero.color) || (j.style === 'cozy' ? '#3f7d3a' : '#3b82f6');
+    const hero = { id: 'hero', shape: 'person', color: hc, hair: j.hero && j.hero.hair, skin: j.hero && j.hero.skin, x: 0, y: 0, pose: 'idle' }; objs.push(hero);
+    const HC_OLD = 0;
     const cam = (shot, x, y, my) => ({
       wide: { x: 0, y: my + 2.5, z: vert ? 17 : 11, lx: 0, ly: my + 1.2, lz: 0, fov: 55 },
       top: { x: 0, y: 15, z: 2.5, lx: 0, ly: 0, lz: 0, fov: 60 },
@@ -7936,20 +7959,21 @@ button{touch-action:manipulation}
       const sx = -trav * K, ex = trav * K, sy = fly ? 2.5 : 0, ey = fly ? 5 : 0, ease = fly ? 'inout' : 'linear', my = (sy + ey) / 2;
       const c0 = cam(shot, sx, sy, my), c1 = cam(shot, ex, ey, my), follow = shot !== 'wide' && shot !== 'top' && trav > 0;
       if (i === 0) { hero.x = sx; hero.y = sy; hero.pose = pose; first = c0; }
-      else cuts.push({ t, fx: FXS.includes(b.fx) ? b.fx : (pose !== prev ? 'flash' : 'none'), set: [{ id: 'hero', x: sx, y: sy, pose }], camera: c0 });
+      else cuts.push({ t, fx: FXS.includes(b.fx) ? b.fx : (pose !== prev ? (j.style === 'cozy' ? 'dissolve' : 'flash') : 'none'), set: [{ id: 'hero', x: sx, y: sy, pose }], camera: c0 });
       if (trav > 0) acts.push({ t, d, id: 'hero', x: ex, y: ey, ease });
       if (follow) acts.push({ t, d, id: 'camera', x: c1.x, y: c1.y, lx: c1.lx, ly: c1.ly, ease });
+      if (!follow && shot === 'wide') acts.push({ t, d, id: 'camera', z: c0.z - 1.5, ease: 'linear' });   // медленный наезд
       if (b.text) subs.push({ t, d, text: String(b.text) });
       t += d; prev = pose;
     });
-    return { duration: clamp(t, 1, 60), aspect: j.aspect, bg: env.bg, audio: j.audio, volume: j.volume, objects: objs, camera: first || {}, actions: acts, cuts, subs, texts: j.title ? [{ t: 0, d: 2, text: String(j.title), y: .14, size: .07 }] : [] };
+    return { style: j.style, captions: j.captions, duration: clamp(t, 1, 60), aspect: j.aspect, bg: env.bg, audio: j.audio, volume: j.volume, objects: objs, camera: first || {}, actions: acts, cuts, subs, texts: j.title ? [{ t: 0, d: 2, text: String(j.title), y: .14, size: .07 }] : [] };
   }
   function norm(j0) {
     const j = Array.isArray(j0.beats) && j0.beats.length && !(j0.objects && j0.objects.length) ? direct(j0) : j0;
-    const s = { dur: clamp(num(j.duration, 8), 1, 60), ar: j.aspect === '9:16' ? '9:16' : '16:9', bg: j.bg || '#111827', audio: String(j.audio || ''), vol: clamp(num(j.volume, 0.8), 0, 1), objects: [], actions: [], texts: [], subs: [], cuts: [] };
+    const s = { dur: clamp(num(j.duration, 8), 1, 60), ar: j.aspect === '9:16' ? '9:16' : '16:9', bg: j.bg || '#111827', audio: String(j.audio || ''), vol: clamp(num(j.volume, 0.8), 0, 1), objects: [], actions: [], texts: [], subs: [], cuts: [], style: j.style === 'cozy' ? 'cozy' : '', words: j.captions === 'words' || j.style === 'cozy' };
     (j.objects || []).slice(0, 60).forEach((o, i) => {
       const sh = SH.includes(o.shape) || SH3.includes(o.shape) ? o.shape : 'square', d3 = SH3.includes(sh);
-      s.objects.push({ id: String(o.id != null ? o.id : 'o' + i), shape: sh, color: o.color || (sh === 'plane' ? '#3a5a40' : '#6d73e8'), x: num(o.x, d3 ? 0 : .5), y: num(o.y, d3 ? 0 : .5), z: num(o.z, 0), size: num(o.size, d3 ? 1 : .15), rot: num(o.rot, 0), rx: num(o.rx, 0), rz: num(o.rz, 0), opacity: num(o.opacity, 1), pose: o.pose ? String(o.pose).toLowerCase() : 'idle', lx: 0, ly: 0, lz: 0, fov: 50 });
+      s.objects.push({ id: String(o.id != null ? o.id : 'o' + i), shape: sh, color: o.color || (sh === 'plane' ? '#3a5a40' : '#6d73e8'), x: num(o.x, d3 ? 0 : .5), y: num(o.y, d3 ? 0 : .5), z: num(o.z, 0), size: num(o.size, d3 ? 1 : .15), rot: num(o.rot, 0), rx: num(o.rx, 0), rz: num(o.rz, 0), opacity: num(o.opacity, 1), pose: o.pose ? String(o.pose).toLowerCase() : 'idle', parts: Array.isArray(o.parts) ? o.parts.slice(0, 200) : null, hair: o.hair || '#2a1a12', skin: o.skin || '#f3d6bd', lx: 0, ly: 0, lz: 0, fov: 50 });
     });
     const cm = j.camera || {};
     s.camObj = { id: 'camera', x: num(cm.x, 0), y: num(cm.y, 2), z: num(cm.z, 8), lx: num(cm.lx, 0), ly: num(cm.ly, 1), lz: num(cm.lz, 0), fov: clamp(num(cm.fov, 50), 15, 110), size: 1, rot: 0, rx: 0, rz: 0, opacity: 1, color: '#fff', pose: '' };
@@ -7984,10 +8008,14 @@ button{touch-action:manipulation}
   function fxPost(g, W, H, t) {
     let c = null; for (const x of scene.cuts) { if (x.t > t) break; c = x; }
     if (!c || c.fx === 'none') return;
-    const k = (t - c.t) / (c.fx === 'dip' ? .5 : .3); if (k < 0 || k >= 1) return;
+    const k = (t - c.t) / (c.fx === 'dip' || c.fx === 'dissolve' ? .5 : .3); if (k < 0 || k >= 1) return;
     const cv = g.canvas, r = 1 - k;
     if (c.fx === 'flash') { g.fillStyle = 'rgba(255,255,255,' + (.95 * r).toFixed(3) + ')'; g.fillRect(0, 0, W, H); }
     else if (c.fx === 'dip') { g.fillStyle = 'rgba(0,0,0,' + r.toFixed(3) + ')'; g.fillRect(0, 0, W, H); }
+    else if (c.fx === 'dissolve') {   // плавный переход: поверх нового кадра — последний кадр прошлого плана, он тает
+      const tg = (dsv && dsv.canvas.width === W && dsv.canvas.height === H) ? dsv : (dsv = Object.assign(document.createElement('canvas'), { width: W, height: H }).getContext('2d'));
+      frameCore(tg, W, H, Math.max(0, c.t - .001), true); g.save(); g.globalAlpha = r; g.drawImage(tg.canvas, 0, 0); g.restore();
+    }
     else if (c.fx === 'zoom') { const z = 1 + .3 * r * r; g.save(); g.translate(W / 2, H / 2); g.scale(z, z); g.translate(-W / 2, -H / 2); g.drawImage(cv, 0, 0); g.restore(); }
     else if (c.fx === 'shake') { const a = W * .03 * r; g.save(); g.translate((Math.random() - .5) * 2 * a, (Math.random() - .5) * 2 * a); g.drawImage(cv, 0, 0); g.restore(); }
     else if (c.fx === 'glitch') {
@@ -8000,8 +8028,10 @@ button{touch-action:manipulation}
   function mk3(T, o) {
     const g = new T.Group(), all = [], tint = [];
     const M = (col, isT, ex) => { const m = new T.MeshStandardMaterial(Object.assign({ color: col, roughness: .65, metalness: .05 }, ex || {})); all.push(m); if (isT) tint.push(m); return m; };
-    const add = (geo, m, x, y, z, par) => { const me = new T.Mesh(geo, m); me.position.set(x || 0, y || 0, z || 0); me.castShadow = true; me.receiveShadow = true; (par || g).add(me); return me; };
-    const c = o.color; let rig = null;
+    const add = (geo, m, x, y, z, par) => { const me = new T.Mesh(geo, m); me.position.set(x || 0, y || 0, z || 0); me.castShadow = true; me.receiveShadow = true; (par || g).add(me);
+      if (ol && !(m instanceof T.MeshBasicMaterial) && geo.type !== 'PlaneGeometry') { const om = new T.Mesh(geo, new T.MeshBasicMaterial({ color: '#1c120c', side: T.BackSide })); om.scale.setScalar(1.07); om.castShadow = false; om.receiveShadow = false; all.push(om.material); me.add(om); }
+      return me; };
+    const c = o.color; let rig = null, ol = !!(scene && scene.style === 'cozy' && o.shape !== 'plane' && o.shape !== 'stars');
     switch (o.shape) {
       case 'box': add(new T.BoxGeometry(1, 1, 1), M(c, 1)); break;
       case 'sphere': add(new T.SphereGeometry(.5, 32, 20), M(c, 1)); break;
@@ -8017,12 +8047,37 @@ button{touch-action:manipulation}
         const geo = new T.BufferGeometry(); geo.setAttribute('position', new T.BufferAttribute(pos, 3));
         const m = new T.PointsMaterial({ color: c, size: 2.2, sizeAttenuation: false }); all.push(m); tint.push(m); g.add(new T.Points(geo, m)); break;
       }
+      case 'custom': {
+        const ol0 = ol;
+        (o.parts || []).forEach(p => {
+          if (!p || typeof p !== 'object') return;
+          const sc = p.s != null ? [num(p.s, 1), num(p.s, 1), num(p.s, 1)] : [num(p.sx, 1), num(p.sy, 1), num(p.sz, 1)];
+          let geo;
+          switch (p.shape) {
+            case 'sphere': geo = new T.SphereGeometry(.5, 20, 14); break;
+            case 'cone': geo = new T.ConeGeometry(.5, 1, 20); break;
+            case 'cylinder': geo = new T.CylinderGeometry(.5, .5, 1, 20); break;
+            case 'torus': geo = new T.TorusGeometry(.5, .15, 12, 32); break;
+            case 'plane': geo = new T.PlaneGeometry(1, 1); break;
+            default: geo = new T.BoxGeometry(1, 1, 1);
+          }
+          const col = p.color || c; let m;
+          if (p.glow) { m = new T.MeshBasicMaterial({ color: col }); all.push(m); } else m = M(col, !p.color);
+          if (p.shape === 'plane') m.side = T.DoubleSide;
+          ol = ol0 && !p.noline && !p.glow;
+          const me = add(geo, m, num(p.x, 0), num(p.y, 0), num(p.z, 0));
+          me.scale.set(sc[0], sc[1], sc[2]); me.rotation.set(rad(num(p.rx, 0)), rad(num(p.ry, 0)), rad(num(p.rz, 0)));
+          if (p.glow) me.castShadow = false;
+        });
+        ol = ol0; break;
+      }
       case 'person': {
-        const skin = M('#f0c08a'), pants = M('#2b3a55'), eye = M('#111111'), cape = M('#d33', 0, { side: T.DoubleSide }), shirt = M(c, 1);
+        const big = !!(scene && scene.style === 'cozy'), skin = M(big ? o.skin : '#f0c08a'), pants = M('#2b3a55'), eye = M('#111111'), cape = M('#d33', 0, { side: T.DoubleSide }), shirt = M(c, 1);
         const holder = new T.Group(), fig = new T.Group(); holder.position.y = .9; fig.position.y = -.9; holder.add(fig); g.add(holder);
         add(new T.BoxGeometry(.26, .62, .5), shirt, 0, 1.11, 0, fig);
-        add(new T.SphereGeometry(.2, 24, 16), skin, 0, 1.6, 0, fig);
-        add(new T.SphereGeometry(.035, 8, 8), eye, .17, 1.64, .08, fig); add(new T.SphereGeometry(.035, 8, 8), eye, .17, 1.64, -.08, fig);
+        const hr = big ? .33 : .2, hy = big ? 1.75 : 1.6; add(new T.SphereGeometry(hr, 24, 16), skin, 0, hy, 0, fig);
+        if (big) { const hm = M(o.hair), cap = add(new T.SphereGeometry(hr * 1.08, 24, 12, 0, Math.PI * 2, 0, Math.PI * .56), hm, -.03, hy + .02, 0, fig); cap.rotation.z = .3; for (let q = -1; q <= 1; q++) { const sp = add(new T.ConeGeometry(.07, .2, 6), hm, -.05, hy + hr * 1.02, q * .13, fig); sp.rotation.x = q * .5; sp.rotation.z = .1; } }
+        add(new T.SphereGeometry(.035, 8, 8), eye, hr * .86, hy + .04, hr * .4, fig); add(new T.SphereGeometry(.035, 8, 8), eye, hr * .86, hy + .04, -hr * .4, fig);
         const limb = (mat, len, r, py, pz) => { const pv = new T.Group(); pv.position.set(0, py, pz); fig.add(pv); add(new T.CylinderGeometry(r, r * .9, len, 10), mat, 0, -len / 2, 0, pv); return pv; };
         const armL = limb(shirt, .6, .07, 1.38, .32), armR = limb(shirt, .6, .07, 1.38, -.32), legL = limb(pants, .8, .09, .8, .12), legR = limb(pants, .8, .09, .8, -.12);
         const cp = new T.Group(); cp.position.set(-.14, 1.4, 0); fig.add(cp); const cpm = add(new T.PlaneGeometry(.5, .85), cape, 0, -.42, 0, cp); cpm.rotation.y = Math.PI / 2; cp.visible = false;
@@ -8055,8 +8110,9 @@ button{touch-action:manipulation}
     if (th.w !== W || th.h !== H) { th.R.setSize(W, H, false); th.w = W; th.h = H; }
     if (th.ref !== scene) {
       th.S = new T.Scene(); th.cam = new T.PerspectiveCamera(50, W / H, .1, 600);
-      th.S.add(new T.HemisphereLight(0xcfe3ff, 0x4a4a55, .95));
-      const L = new T.DirectionalLight(0xffffff, 1.15); L.position.set(8, 14, 7); L.castShadow = true; L.shadow.mapSize.set(2048, 2048);
+      const cz = scene.style === 'cozy'; th.S.add(new T.HemisphereLight(cz ? 0xffe4c4 : 0xcfe3ff, cz ? 0x6b4a3a : 0x4a4a55, cz ? 1.05 : .95));
+      if (cz) { const pl = new T.PointLight(0xffb870, 1.1, 60); pl.position.set(-3, 6, 4); th.S.add(pl); }
+      const L = new T.DirectionalLight(cz ? 0xffd199 : 0xffffff, cz ? .9 : 1.15); L.position.set(8, 14, 7); L.castShadow = true; L.shadow.mapSize.set(2048, 2048);
       const sc = L.shadow.camera; sc.left = -25; sc.right = 25; sc.top = 25; sc.bottom = -25; sc.near = 1; sc.far = 60; L.shadow.bias = -.0005; th.S.add(L);
       th.items = scene.objects.filter(is3).map(o => Object.assign({ o }, mk3(T, o))); th.items.forEach(it => th.S.add(it.g));
       th.ref = scene;
@@ -8077,14 +8133,15 @@ button{touch-action:manipulation}
     x.R.render(x.S, x.cam);
     g.drawImage(x.cvs, 0, 0, W, H);
   }
-  function frame(g, W, H, t) {
+  function frame(g, W, H, t) { frameCore(g, W, H, t, false); }
+  function frameCore(g, W, H, t, bare) {
     const bg = bgAt(t);
     if (Array.isArray(bg)) { const gr = g.createLinearGradient(0, 0, 0, H); gr.addColorStop(0, css(rgbA(bg[0]))); gr.addColorStop(1, css(rgbA(bg[1] || bg[0]))); g.fillStyle = gr; }
     else g.fillStyle = css(rgbA(bg));
     g.fillRect(0, 0, W, H);
     scene.objects.forEach(o => { if (!is3(o)) drawObj(g, W, H, o, t); });
     if (has3D(scene)) render3(g, W, H, t);
-    fxPost(g, W, H, t);
+    if (bare) return; fxPost(g, W, H, t);
     scene.texts.forEach(x => drawText(g, W, H, x, t, false));
     scene.subs.forEach(x => drawText(g, W, H, x, t, true));
   }
@@ -8141,7 +8198,18 @@ button{touch-action:manipulation}
     String(text).split('\n').forEach(par => { let cur = ''; par.split(/\s+/).forEach(w => { const t = cur ? cur + ' ' + w : w; if (cur && g.measureText(t).width > maxW) { out.push(cur); cur = w; } else cur = t; }); out.push(cur); });
     return out;
   }
+  function drawWords(g, W, H, it, t) {   // субтитры по слову: крупно, белые с чёрной обводкой, с «выскоком»
+    if (t < it.t || t > it.t + it.d) return;
+    const ws = String(it.text).split(/\s+/).filter(Boolean), ch = [];
+    for (let i = 0; i < ws.length; i++) { if (ws[i].length <= 3 && i + 1 < ws.length) { ch.push(ws[i] + ' ' + ws[i + 1]); i++; } else ch.push(ws[i]); }
+    if (!ch.length) return;
+    const k = clamp((t - it.t) / it.d, 0, .9999), i = Math.floor(k * ch.length), ck = k * ch.length - i, fs = Math.round(H * .062), pop = 1 + .14 * Math.max(0, 1 - ck * 8);
+    g.save(); g.translate(W / 2, H * .68); g.scale(pop, pop);
+    g.font = '800 ' + fs + 'px system-ui,sans-serif'; g.textAlign = 'center'; g.textBaseline = 'middle'; g.lineJoin = 'round'; g.lineWidth = fs * .26; g.strokeStyle = '#000'; g.fillStyle = '#fff';
+    g.strokeText(ch[i], 0, 0); g.fillText(ch[i], 0, 0); g.restore();
+  }
   function drawText(g, W, H, it, t, sub) {
+    if (sub && scene.words) return drawWords(g, W, H, it, t);
     if (t < it.t || t > it.t + it.d) return;
     const fs = Math.round(num(it.size, sub ? .045 : .08) * H), lh = fs * 1.25;
     g.save(); g.globalAlpha = clamp(Math.min((t - it.t) / .25, (it.t + it.d - t) / .25), 0, 1);
@@ -8258,9 +8326,9 @@ button{touch-action:manipulation}
   };
   window.videoProto = function () {
     let s = `\nВИДЕО (3D на Three.js, автоматический монтаж с жёсткими склейками): для ролика вызови В КОНЦЕ ответа <video>JSON</video> (один JSON, закрывай строго </video>). Пиши ПРОСТОЙ формат — сцену, камеру, 3D-героя и склейки достроит приложение:
-{"env":"forest|night|city|desert|snow|space","hero":"#цвет рубашки","title":"заголовок (необязательно)","aspect":"16:9|9:16","audio":"прямая ссылка на .mp3 (необязательно; найди через web_search/web_open, не выдумывай)","beats":[{"d":1.5-4,"pose":"walk|run|fly|jump|wave|dance|idle","shot":"wide|close|side|low|back|top","fx":"none|flash|glitch|zoom|shake|dip","text":"субтитр"}]}
-Каждый beat — это жёсткая склейка (jump cut): в начале beat кадр резко меняется — новый ракурс камеры и новая поза героя (был идущим — стал летящим); идущий, бегущий и летящий герой сам двигается вперёд. Делай 6–12 beats, чередуй позы и ракурсы. Не пиши objects/camera/actions — только beats. Пример:
-<video>{"env":"forest","hero":"#3b82f6","title":"Герой леса","beats":[{"d":3,"pose":"walk","shot":"wide","text":"Герой идёт по лесу"},{"d":2,"pose":"run","shot":"close","text":"Ускоряется"},{"d":2,"pose":"jump","shot":"low","fx":"zoom","text":"Прыжок"},{"d":3,"pose":"fly","shot":"side","fx":"flash","text":"И вот он уже летит"},{"d":2,"pose":"dance","shot":"close","text":"Приземлился и танцует"}]}</video>
+{"style":"cozy","env":"room|forest|night|city|desert|snow|space","hero":"#цвет свитера или {\"color\":\"#3f7d3a\",\"hair\":\"#2a1a12\",\"skin\":\"#f3d6bd\"}","title":"заголовок (необязательно)","aspect":"16:9|9:16","audio":"прямая ссылка на .mp3 (необязательно; найди через web_search/web_open, не выдумывай)","beats":[{"d":1.5-4,"pose":"walk|run|fly|jump|wave|dance|idle","shot":"wide|close|side|low|back|top","fx":"none|flash|glitch|zoom|shake|dip|dissolve","text":"субтитр"}]}
+Каждый beat — это жёсткая склейка (jump cut): в начале beat кадр резко меняется — новый ракурс камеры и новая поза героя (был идущим — стал летящим); идущий, бегущий и летящий герой сам двигается вперёд. Делай 6–12 beats, чередуй позы и ракурсы. Не пиши objects/camera/actions — только beats. "style":"cozy" = мультяшный 3D как в роликах про ИИ: тёплая комната, обводка, большая голова героя, плавные переходы dissolve, субтитры по одному слову (для комнаты ставь "env":"room"). Свои 3D-объекты добавляй в "props":[{"shape":"custom","x":4,"z":-2,"size":1,"parts":[{"shape":"box","x":0,"y":.5,"z":0,"sx":2,"sy":.6,"sz":1,"color":"#c33"},{"shape":"cylinder","x":-.6,"y":.2,"z":.5,"sx":.5,"sy":.2,"sz":.5,"rx":90,"color":"#111"}]}] — собирай из частей box|sphere|cone|cylinder|torus|plane (x,y,z — позиция части в метрах, y вверх, пол y=0; sx,sy,sz — размеры; rx,ry,rz — поворот в градусах; glow:true — светится). Пример:
+<video>{"style":"cozy","env":"room","hero":"#3f7d3a","title":"Один вечер","beats":[{"d":3,"pose":"walk","shot":"wide","text":"Герой идёт по комнате"},{"d":2,"pose":"run","shot":"close","text":"Ускоряется"},{"d":2,"pose":"jump","shot":"low","text":"Прыжок"},{"d":3,"pose":"fly","shot":"side","text":"И вот он уже летит"},{"d":2,"pose":"dance","shot":"close","text":"Приземлился и танцует"}]}</video>
 Правка = новая сцена целиком.`;
     if (state.videoScene) { try { s += '\nТекущая сцена: ' + JSON.stringify(state.videoScene).slice(0, 3000); } catch (_) {} }
     return s;
