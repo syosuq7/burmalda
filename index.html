@@ -7896,7 +7896,56 @@ button{touch-action:manipulation}
     });
     return r;
   }
-  function norm(j) {
+  /* ---------- «режиссёр»: простой формат beats → полная 3D-сцена (чтобы слабые модели тоже делали нормальное видео) ---------- */
+  const ENVS = {
+    forest: { bg: ['#7fb8e8', '#e3f3ff'], ground: '#3d6b3a', prop: 'tree', pc: ['#2f7a3c', '#276b34', '#3b8a45'], n: 14, extra: 'house' },
+    night: { bg: ['#050a1f', '#1b2a4a'], ground: '#1f3a2a', prop: 'tree', pc: ['#1d4d32', '#16402a'], n: 12, stars: 1, extra: 'house' },
+    city: { bg: ['#ff9a6b', '#3b2a5a'], ground: '#2b2d3a', prop: 'house', pc: ['#9aa3b5', '#c7b8a0', '#8c93a8', '#b5a38a'], n: 12 },
+    desert: { bg: ['#ffd08a', '#fff0d6'], ground: '#d9b779', prop: 'cone', pc: ['#c9a35f', '#b8924f'], n: 8 },
+    snow: { bg: ['#a8c4dc', '#eaf3fb'], ground: '#f4f8fb', prop: 'tree', pc: ['#cfe3ec', '#bcd5e0'], n: 12, extra: 'house' },
+    space: { bg: ['#000000', '#0b0b2e'], ground: '#1a1a2e', prop: 'sphere', pc: ['#c96a3b', '#4f7fd1', '#d9c27a'], n: 5, stars: 1 }
+  };
+  const POSES = ['idle', 'walk', 'run', 'fly', 'jump', 'wave', 'dance'], SHOTS = ['wide', 'close', 'side', 'low', 'back', 'top'], FXS = ['none', 'flash', 'glitch', 'zoom', 'shake', 'dip'];
+  function direct(j) {
+    const env = ENVS[String(j.env || 'forest').toLowerCase()] || ENVS.forest, vert = j.aspect === '9:16', K = vert ? .55 : 1;
+    let sd = 11; const rnd = () => (sd = (sd * 16807) % 2147483647) / 2147483647;
+    const objs = [], acts = [], cuts = [], subs = [];
+    if (env.stars) objs.push({ id: 'sky', shape: 'stars', size: 90, y: 10, color: '#ffffff' });
+    objs.push({ id: 'ground', shape: 'plane', size: 120, color: env.ground });
+    for (let i = 0; i < env.n; i++) {
+      const sp = env.prop === 'sphere', big = sp ? 8 + rnd() * 6 : env.prop === 'cone' ? 4 + rnd() * 5 : 2.5 + rnd() * 3;
+      objs.push({ id: 'p' + i, shape: env.prop, x: -16 + 32 * (i + rnd() * .8) / env.n, y: sp ? 5 + rnd() * 10 : env.prop === 'cone' ? big / 2 : 0, z: sp ? -(25 + rnd() * 15) : -(3 + rnd() * 11), size: big, color: env.pc[i % env.pc.length] });
+    }
+    if (env.extra) objs.push({ id: 'hut', shape: env.extra, x: rnd() < .5 ? -9 : 9, z: -7, size: 4.5, color: '#d9c7a0' });
+    const hc = typeof j.hero === 'string' ? j.hero : (j.hero && j.hero.color) || '#3b82f6';
+    const hero = { id: 'hero', shape: 'person', color: hc, x: 0, y: 0, pose: 'idle' }; objs.push(hero);
+    const cam = (shot, x, y, my) => ({
+      wide: { x: 0, y: my + 2.5, z: vert ? 17 : 11, lx: 0, ly: my + 1.2, lz: 0, fov: 55 },
+      top: { x: 0, y: 15, z: 2.5, lx: 0, ly: 0, lz: 0, fov: 60 },
+      close: { x, y: y + 1.5, z: 3.8, lx: x, ly: y + 1.3, lz: 0, fov: 50 },
+      side: { x, y: y + 1.6, z: 6.5, lx: x, ly: y + 1.2, lz: 0, fov: 60 },
+      low: { x, y: y + .4, z: 4.5, lx: x, ly: y + 1.7, lz: 0, fov: 75 },
+      back: { x: x - 6, y: y + 2, z: 1.2, lx: x + 3, ly: y + 1.1, lz: 0, fov: 60 }
+    })[shot];
+    const CYC = ['wide', 'close', 'low', 'back', 'side', 'top'];
+    let t = 0, prev = '', first = null;
+    (j.beats || []).slice(0, 30).forEach((b, i) => {
+      b = b || {};
+      const d = clamp(num(b.d, 2), .8, 6), pose = POSES.includes(String(b.pose).toLowerCase()) ? String(b.pose).toLowerCase() : 'idle', shot = SHOTS.includes(b.shot) ? b.shot : CYC[i % CYC.length];
+      const trav = pose === 'walk' ? 3 : pose === 'run' ? 4 : pose === 'fly' ? 4 : 0, fly = pose === 'fly';
+      const sx = -trav * K, ex = trav * K, sy = fly ? 2.5 : 0, ey = fly ? 5 : 0, ease = fly ? 'inout' : 'linear', my = (sy + ey) / 2;
+      const c0 = cam(shot, sx, sy, my), c1 = cam(shot, ex, ey, my), follow = shot !== 'wide' && shot !== 'top' && trav > 0;
+      if (i === 0) { hero.x = sx; hero.y = sy; hero.pose = pose; first = c0; }
+      else cuts.push({ t, fx: FXS.includes(b.fx) ? b.fx : (pose !== prev ? 'flash' : 'none'), set: [{ id: 'hero', x: sx, y: sy, pose }], camera: c0 });
+      if (trav > 0) acts.push({ t, d, id: 'hero', x: ex, y: ey, ease });
+      if (follow) acts.push({ t, d, id: 'camera', x: c1.x, y: c1.y, lx: c1.lx, ly: c1.ly, ease });
+      if (b.text) subs.push({ t, d, text: String(b.text) });
+      t += d; prev = pose;
+    });
+    return { duration: clamp(t, 1, 60), aspect: j.aspect, bg: env.bg, audio: j.audio, volume: j.volume, objects: objs, camera: first || {}, actions: acts, cuts, subs, texts: j.title ? [{ t: 0, d: 2, text: String(j.title), y: .14, size: .07 }] : [] };
+  }
+  function norm(j0) {
+    const j = Array.isArray(j0.beats) && j0.beats.length && !(j0.objects && j0.objects.length) ? direct(j0) : j0;
     const s = { dur: clamp(num(j.duration, 8), 1, 60), ar: j.aspect === '9:16' ? '9:16' : '16:9', bg: j.bg || '#111827', audio: String(j.audio || ''), vol: clamp(num(j.volume, 0.8), 0, 1), objects: [], actions: [], texts: [], subs: [], cuts: [] };
     (j.objects || []).slice(0, 60).forEach((o, i) => {
       const sh = SH.includes(o.shape) || SH3.includes(o.shape) ? o.shape : 'square', d3 = SH3.includes(sh);
@@ -8208,6 +8257,15 @@ button{touch-action:manipulation}
     return { ok: true, text: 'Видео собрано: ' + s.dur + ' с, объектов ' + s.objects.length + ', текстов ' + s.texts.length + ', субтитров ' + s.subs.length + '. Пользователь видит предпросмотр и может записать файл .webm.' + note + ' Для правок пришли сцену целиком.' + note3 };
   };
   window.videoProto = function () {
+    let s = `\nВИДЕО (3D на Three.js, автоматический монтаж с жёсткими склейками): для ролика вызови В КОНЦЕ ответа <video>JSON</video> (один JSON, закрывай строго </video>). Пиши ПРОСТОЙ формат — сцену, камеру, 3D-героя и склейки достроит приложение:
+{"env":"forest|night|city|desert|snow|space","hero":"#цвет рубашки","title":"заголовок (необязательно)","aspect":"16:9|9:16","audio":"прямая ссылка на .mp3 (необязательно; найди через web_search/web_open, не выдумывай)","beats":[{"d":1.5-4,"pose":"walk|run|fly|jump|wave|dance|idle","shot":"wide|close|side|low|back|top","fx":"none|flash|glitch|zoom|shake|dip","text":"субтитр"}]}
+Каждый beat — это жёсткая склейка (jump cut): в начале beat кадр резко меняется — новый ракурс камеры и новая поза героя (был идущим — стал летящим); идущий, бегущий и летящий герой сам двигается вперёд. Делай 6–12 beats, чередуй позы и ракурсы. Не пиши objects/camera/actions — только beats. Пример:
+<video>{"env":"forest","hero":"#3b82f6","title":"Герой леса","beats":[{"d":3,"pose":"walk","shot":"wide","text":"Герой идёт по лесу"},{"d":2,"pose":"run","shot":"close","text":"Ускоряется"},{"d":2,"pose":"jump","shot":"low","fx":"zoom","text":"Прыжок"},{"d":3,"pose":"fly","shot":"side","fx":"flash","text":"И вот он уже летит"},{"d":2,"pose":"dance","shot":"close","text":"Приземлился и танцует"}]}</video>
+Правка = новая сцена целиком.`;
+    if (state.videoScene) { try { s += '\nТекущая сцена: ' + JSON.stringify(state.videoScene).slice(0, 3000); } catch (_) {} }
+    return s;
+  };
+  window.videoProtoAdv = function () {
     let s = `\nВИДЕО (2D + 3D на Three.js, монтаж жёсткими склейками): для ролика вызови В КОНЦЕ ответа <video>JSON</video> (один JSON; внутри можно любые символы, в т.ч. «<»; закрывай строго </video>). JSON: {"duration":1-60,"aspect":"16:9"|"9:16","bg":"#hex"|["#верх","#низ"],"audio":"прямая ссылка на .mp3 (найди через web_search/web_open, не выдумывай)","volume":0-1,"objects":[{"id","shape","color","x","y","z","size","rot","rx","rz","opacity","pose"}],"camera":{"x","y","z","lx","ly","lz","fov"},"actions":[{"t","d","id","x","y","z","size","rot","rx","rz","color","opacity","pose","ease":"linear|in|out|inout"}],"cuts":[{"t","fx":"none|flash|glitch|zoom|shake|dip","bg":"#hex","camera":{…новый ракурс},"set":[{"id","x","y","z","rot","pose","color"}]}],"texts":[{"t","d","text","x","y","size","color"}],"subs":[{"t","d","text"}]}.
 actions плавно ведут свойства (d секунд); d:0 или "cut":true — мгновенно; pose переключается мгновенно в момент t; id:"camera" двигает камеру. 
 cuts — ЖЁСТКИЕ СКЛЕЙКИ (jump cut): в момент t кадр резко меняется — новый ракурс камеры, новые позы/позиции/цвета объектов, другой фон; fx — эффект на стыке (none = чистый резкий монтаж).
