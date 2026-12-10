@@ -8253,12 +8253,23 @@ button{touch-action:manipulation}
     }
     return await o.startRendering();
   }
+  /* Поиск свободного звука в интернете (Wikimedia Commons: CORS открыт, прямые ссылки на файл). Вход: запрос, выход: URL. */
+  async function findSound(q) {
+    const api = 'https://commons.wikimedia.org/w/api.php?action=query&format=json&origin=*&generator=search&gsrnamespace=6&gsrlimit=25&prop=imageinfo&iiprop=url|mime|size&gsrsearch=' + encodeURIComponent('filetype:audio ' + q);
+    const r = await fetch(api); if (!r.ok) throw new Error('HTTP ' + r.status);
+    const pages = Object.values(((await r.json()).query || {}).pages || {}).sort((a, b) => a.index - b.index);
+    for (const p of pages) { const i = p.imageinfo && p.imageinfo[0]; if (i && /^(audio\/|application\/ogg)/.test(i.mime || '') && i.size < 12e6) return i.url; }
+    throw new Error('ничего не нашлось по «' + q + '»');
+  }
   async function loadAudio(url) {
     if (url === audioUrl && audioBuf) return audioBuf;
-    const m = /^(?:builtin|synth):\s*(\w+)/i.exec(url);
-    if (m) { audioBuf = await synth(m[1].toLowerCase()); audioUrl = url; return audioBuf; }
+    let u = url;
+    const m = /^(?:builtin|synth)(?::\s*(\w+))?\s*$/i.exec(url);
+    if (m) { audioBuf = await synth((m[1] || 'cozy').toLowerCase()); audioUrl = url; return audioBuf; }
+    const sq = /^(?:search|find|web):\s*(.+)$/i.exec(url);
+    if (sq) { try { toast('🔎 Ищу звук: ' + sq[1]); u = await findSound(sq[1].trim()); } catch (e) { toast('⚠️ Поиск звука не сработал (' + (e.message || e) + ') — включаю встроенную музыку'); audioBuf = await synth('cozy'); audioUrl = url; return audioBuf; } }
     try {
-      const r = await fetch(url); if (!r.ok) throw new Error('HTTP ' + r.status);
+      const r = await fetch(u); if (!r.ok) throw new Error('HTTP ' + r.status);
       const AC = window.AudioContext || window.webkitAudioContext, c = new AC();
       audioBuf = await c.decodeAudioData(await r.arrayBuffer()); audioUrl = url; try { c.close(); } catch (_) {}
     } catch (e) {
@@ -8365,7 +8376,7 @@ button{touch-action:manipulation}
     return s;
   };
   window.videoProtoAdv = function () {
-    let s = `\nЗВУК: поле "audio" = "builtin:cozy" | "builtin:calm" | "builtin:upbeat" | "builtin:space" | "builtin:rain" | "builtin:fire" (встроенные, работают всегда) или ПРЯМАЯ https-ссылка на .mp3 с открытым CORS (не выдумывай ссылки; если не загрузится — включится builtin:cozy). "volume" 0..1.\nВИДЕО (2D + 3D на Three.js, монтаж жёсткими склейками): для ролика вызови В КОНЦЕ ответа <video>JSON</video> (один JSON; внутри можно любые символы, в т.ч. «<»; закрывай строго </video>). JSON: {"duration":1-60,"aspect":"16:9"|"9:16","bg":"#hex"|["#верх","#низ"],"audio":"прямая ссылка на .mp3 (найди через web_search/web_open, не выдумывай)","volume":0-1,"objects":[{"id","shape","color","x","y","z","size","rot","rx","rz","opacity","pose"}],"camera":{"x","y","z","lx","ly","lz","fov"},"actions":[{"t","d","id","x","y","z","size","rot","rx","rz","color","opacity","pose","ease":"linear|in|out|inout"}],"cuts":[{"t","fx":"none|flash|glitch|zoom|shake|dip","bg":"#hex","camera":{…новый ракурс},"set":[{"id","x","y","z","rot","pose","color"}]}],"texts":[{"t","d","text","x","y","size","color"}],"subs":[{"t","d","text"}]}.
+    let s = `\nЗВУК: поле "audio" = "builtin:cozy" | "builtin:calm" | "builtin:upbeat" | "builtin:space" | "builtin:rain" | "builtin:fire" (встроенные, работают всегда) или ПРЯМАЯ https-ссылка на .mp3 с открытым CORS , или "search:запрос" по-английски — приложение само найдёт свободный звук в интернете, напр. "search:rain ambience", "search:piano" (не выдумывай ссылки и не ищи сам; если ничего не загрузится — включится builtin:cozy). "volume" 0..1.\nВИДЕО (2D + 3D на Three.js, монтаж жёсткими склейками): для ролика вызови В КОНЦЕ ответа <video>JSON</video> (один JSON; внутри можно любые символы, в т.ч. «<»; закрывай строго </video>). JSON: {"duration":1-60,"aspect":"16:9"|"9:16","bg":"#hex"|["#верх","#низ"],"audio":"прямая ссылка на .mp3 (найди через web_search/web_open, не выдумывай)","volume":0-1,"objects":[{"id","shape","color","x","y","z","size","rot","rx","rz","opacity","pose"}],"camera":{"x","y","z","lx","ly","lz","fov"},"actions":[{"t","d","id","x","y","z","size","rot","rx","rz","color","opacity","pose","ease":"linear|in|out|inout"}],"cuts":[{"t","fx":"none|flash|glitch|zoom|shake|dip","bg":"#hex","camera":{…новый ракурс},"set":[{"id","x","y","z","rot","pose","color"}]}],"texts":[{"t","d","text","x","y","size","color"}],"subs":[{"t","d","text"}]}.
 actions плавно ведут свойства (d секунд); d:0 или "cut":true — мгновенно; pose переключается мгновенно в момент t; id:"camera" двигает камеру. 
 cuts — ЖЁСТКИЕ СКЛЕЙКИ (jump cut): в момент t кадр резко меняется — новый ракурс камеры, новые позы/позиции/цвета объектов, другой фон; fx — эффект на стыке (none = чистый резкий монтаж).
 2D-фигуры: circle|square|triangle|star|cube|ring; x,y,size — доли кадра 0..1. 3D-фигуры (рисует Three.js; x,y,z и size — метры, y вверх; камера по умолчанию (0,2,8) смотрит на (0,1,0), fov 50): box|sphere|cone|cylinder|torus|plane (земля: size=ширина, y=0)|tree|house|stars (небо, size≈60)|person (человек 1.8 м при size 1, y=0 — стоит на земле, лицом к +x при rot=0, rot — поворот вокруг вертикали). Позы person: idle|walk|run|fly|jump|wave|dance. rx/rz — наклон в градусах.
@@ -8376,7 +8387,7 @@ cuts — ЖЁСТКИЕ СКЛЕЙКИ (jump cut): в момент t кадр р
     return s;
   };
   window.videoProtoOld = function () {
-    let s = `\nЗВУК: поле "audio" = "builtin:cozy" | "builtin:calm" | "builtin:upbeat" | "builtin:space" | "builtin:rain" | "builtin:fire" (встроенные, работают всегда) или ПРЯМАЯ https-ссылка на .mp3 с открытым CORS (не выдумывай ссылки; если не загрузится — включится builtin:cozy). "volume" 0..1.\nВИДЕО: для ролика (фигуры, анимация, тексты, субтитры, музыка) вызови В КОНЦЕ ответа <video>JSON</video>. JSON: {"duration":1-60 с,"aspect":"16:9"|"9:16","bg":"#hex"|["#a","#b"],"audio":"прямая ссылка на .mp3 (найди через web_search/web_open, не выдумывай)","volume":0-1,"objects":[{"id","shape":"circle|square|triangle|star|cube|ring","color","x","y","size","rot","opacity"}],"actions":[{"t","d","id","x","y","size","rot","color","opacity"}] (плавно ведут свойства объекта к значениям),"texts":[{"t","d","text","x","y","size","color"}],"subs":[{"t","d","text"}]}. x,y,size — доли кадра 0..1, rot — градусы, t/d — секунды. Правка = новая сцена целиком. Без символа «<» в значениях.`;
+    let s = `\nЗВУК: поле "audio" = "builtin:cozy" | "builtin:calm" | "builtin:upbeat" | "builtin:space" | "builtin:rain" | "builtin:fire" (встроенные, работают всегда) или ПРЯМАЯ https-ссылка на .mp3 с открытым CORS , или "search:запрос" по-английски — приложение само найдёт свободный звук в интернете, напр. "search:rain ambience", "search:piano" (не выдумывай ссылки и не ищи сам; если ничего не загрузится — включится builtin:cozy). "volume" 0..1.\nВИДЕО: для ролика (фигуры, анимация, тексты, субтитры, музыка) вызови В КОНЦЕ ответа <video>JSON</video>. JSON: {"duration":1-60 с,"aspect":"16:9"|"9:16","bg":"#hex"|["#a","#b"],"audio":"прямая ссылка на .mp3 (найди через web_search/web_open, не выдумывай)","volume":0-1,"objects":[{"id","shape":"circle|square|triangle|star|cube|ring","color","x","y","size","rot","opacity"}],"actions":[{"t","d","id","x","y","size","rot","color","opacity"}] (плавно ведут свойства объекта к значениям),"texts":[{"t","d","text","x","y","size","color"}],"subs":[{"t","d","text"}]}. x,y,size — доли кадра 0..1, rot — градусы, t/d — секунды. Правка = новая сцена целиком. Без символа «<» в значениях.`;
     if (state.videoScene) { try { s += '\nТекущая сцена: ' + JSON.stringify(state.videoScene).slice(0, 3000); } catch (_) {} }
     return s;
   };
