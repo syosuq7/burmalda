@@ -7866,7 +7866,180 @@ button{touch-action:manipulation}
   const mix = (a, b, e) => { const A = rgbA(a), B = rgbA(b); return css(A.map((x, i) => x + (B[i] - x) * e)); };
 
   /* ---------- сцена ---------- */
+  /* ---------- 3D (Three.js) + жёсткие склейки (jump cut) ---------- */
+  const SH3 = ['box', 'sphere', 'cone', 'cylinder', 'torus', 'plane', 'person', 'tree', 'house', 'stars'];
+  const NUMP = ['x', 'y', 'z', 'size', 'rot', 'rx', 'rz', 'opacity', 'lx', 'ly', 'lz', 'fov'];
+  const EASE = { linear: k => k, in: k => k * k, out: k => 1 - (1 - k) * (1 - k), inout: k => k < .5 ? 2 * k * k : 1 - Math.pow(-2 * k + 2, 2) / 2 };
+  const is3 = o => SH3.includes(o.shape);
+  const has3D = s => !!(s && s.objects.some(is3));
+  const rad = d => d * Math.PI / 180;
+  let th = null, thP = null;
+
+  function loadThree() {
+    if (window.THREE) return Promise.resolve(window.THREE);
+    if (thP) return thP;
+    return (thP = new Promise((res, rej) => {
+      const s = document.createElement('script'); s.src = 'https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js';
+      s.onload = () => window.THREE ? res(window.THREE) : (thP = null, rej(new Error('Three.js пуст')));
+      s.onerror = () => { thP = null; rej(new Error('нет сети для Three.js')); };
+      document.head.appendChild(s);
+    }));
+  }
+
+  function mkAct(a) {
+    const r = { t: num(a.t, 0), d: a.cut ? 0 : Math.max(0, num(a.d, 1)), id: String(a.id), ease: a.ease, color: a.color, pose: a.pose ? String(a.pose).toLowerCase() : null };
+    NUMP.forEach(p => {
+      let v = a[p];
+      if (v == null && a.move) { if (p === 'x') v = a.move[0]; else if (p === 'y') v = a.move[1]; else if (p === 'z') v = a.move[2]; }
+      if (v == null && p === 'rot' && a.rotate != null) v = a.rotate;
+      r[p] = v;
+    });
+    return r;
+  }
   function norm(j) {
+    const s = { dur: clamp(num(j.duration, 8), 1, 60), ar: j.aspect === '9:16' ? '9:16' : '16:9', bg: j.bg || '#111827', audio: String(j.audio || ''), vol: clamp(num(j.volume, 0.8), 0, 1), objects: [], actions: [], texts: [], subs: [], cuts: [] };
+    (j.objects || []).slice(0, 60).forEach((o, i) => {
+      const sh = SH.includes(o.shape) || SH3.includes(o.shape) ? o.shape : 'square', d3 = SH3.includes(sh);
+      s.objects.push({ id: String(o.id != null ? o.id : 'o' + i), shape: sh, color: o.color || (sh === 'plane' ? '#3a5a40' : '#6d73e8'), x: num(o.x, d3 ? 0 : .5), y: num(o.y, d3 ? 0 : .5), z: num(o.z, 0), size: num(o.size, d3 ? 1 : .15), rot: num(o.rot, 0), rx: num(o.rx, 0), rz: num(o.rz, 0), opacity: num(o.opacity, 1), pose: o.pose ? String(o.pose).toLowerCase() : 'idle', lx: 0, ly: 0, lz: 0, fov: 50 });
+    });
+    const cm = j.camera || {};
+    s.camObj = { id: 'camera', x: num(cm.x, 0), y: num(cm.y, 2), z: num(cm.z, 8), lx: num(cm.lx, 0), ly: num(cm.ly, 1), lz: num(cm.lz, 0), fov: clamp(num(cm.fov, 50), 15, 110), size: 1, rot: 0, rx: 0, rz: 0, opacity: 1, color: '#fff', pose: '' };
+    (j.actions || []).slice(0, 300).forEach(a => { if (a) s.actions.push(mkAct(a)); });
+    (j.cuts || []).slice(0, 80).forEach(c => {
+      if (!c) return;
+      const t = num(c.t, 0), sets = Array.isArray(c.set) ? c.set : (c.set && typeof c.set === 'object' ? Object.keys(c.set).map(k => Object.assign({ id: k }, c.set[k])) : []);
+      sets.forEach(x => { if (x && x.id != null) s.actions.push(mkAct(Object.assign({}, x, { t, d: 0, cut: true }))); });
+      if (c.camera) s.actions.push(mkAct(Object.assign({}, c.camera, { id: 'camera', t, d: 0, cut: true })));
+      s.cuts.push({ t, fx: String(c.fx || 'none'), bg: c.bg || null });
+    });
+    s.actions.sort((p, q) => p.t - q.t); s.cuts.sort((p, q) => p.t - q.t);
+    const tx = (arr, out) => (arr || []).slice(0, 60).forEach(x => { if (x && x.text) out.push({ t: num(x.t, 0), d: Math.max(.2, num(x.d, 2)), text: String(x.text).slice(0, 300), x: x.x, y: x.y, size: x.size, color: x.color }); });
+    tx(j.texts, s.texts); tx(j.subs, s.subs);
+    return s;
+  }
+  function stateAt(o, t) {
+    const s = Object.assign({}, o);
+    for (const a of scene.actions) {
+      if (t < a.t) break;
+      if (a.id !== o.id) continue;
+      const k = a.d <= .02 ? 1 : clamp((t - a.t) / a.d, 0, 1), e = (EASE[a.ease] || EASE.inout)(k);
+      for (const p of NUMP) if (a[p] != null && isFinite(+a[p])) s[p] += (+a[p] - s[p]) * e;
+      if (a.color) s.color = mix(s.color, a.color, e);
+      if (a.pose) s.pose = a.pose;
+    }
+    return s;
+  }
+  function bgAt(t) { let b = scene.bg; for (const c of scene.cuts) { if (c.t > t) break; if (c.bg) b = c.bg; } return b; }
+
+  /* эффекты на стыке склеек */
+  function fxPost(g, W, H, t) {
+    let c = null; for (const x of scene.cuts) { if (x.t > t) break; c = x; }
+    if (!c || c.fx === 'none') return;
+    const k = (t - c.t) / (c.fx === 'dip' ? .5 : .3); if (k < 0 || k >= 1) return;
+    const cv = g.canvas, r = 1 - k;
+    if (c.fx === 'flash') { g.fillStyle = 'rgba(255,255,255,' + (.95 * r).toFixed(3) + ')'; g.fillRect(0, 0, W, H); }
+    else if (c.fx === 'dip') { g.fillStyle = 'rgba(0,0,0,' + r.toFixed(3) + ')'; g.fillRect(0, 0, W, H); }
+    else if (c.fx === 'zoom') { const z = 1 + .3 * r * r; g.save(); g.translate(W / 2, H / 2); g.scale(z, z); g.translate(-W / 2, -H / 2); g.drawImage(cv, 0, 0); g.restore(); }
+    else if (c.fx === 'shake') { const a = W * .03 * r; g.save(); g.translate((Math.random() - .5) * 2 * a, (Math.random() - .5) * 2 * a); g.drawImage(cv, 0, 0); g.restore(); }
+    else if (c.fx === 'glitch') {
+      for (let i = 0; i < 7; i++) { const y = Math.random() * H, h = H * (.02 + Math.random() * .07); g.drawImage(cv, 0, y, W, h, (Math.random() - .5) * W * .12 * r, y, W, h); }
+      g.fillStyle = 'rgba(255,0,80,' + (.12 * r).toFixed(3) + ')'; g.fillRect(0, 0, W, H);
+    }
+  }
+
+  /* ---------- Three.js: сборка объектов ---------- */
+  function mk3(T, o) {
+    const g = new T.Group(), all = [], tint = [];
+    const M = (col, isT, ex) => { const m = new T.MeshStandardMaterial(Object.assign({ color: col, roughness: .65, metalness: .05 }, ex || {})); all.push(m); if (isT) tint.push(m); return m; };
+    const add = (geo, m, x, y, z, par) => { const me = new T.Mesh(geo, m); me.position.set(x || 0, y || 0, z || 0); me.castShadow = true; me.receiveShadow = true; (par || g).add(me); return me; };
+    const c = o.color; let rig = null;
+    switch (o.shape) {
+      case 'box': add(new T.BoxGeometry(1, 1, 1), M(c, 1)); break;
+      case 'sphere': add(new T.SphereGeometry(.5, 32, 20), M(c, 1)); break;
+      case 'cone': add(new T.ConeGeometry(.5, 1, 28), M(c, 1)); break;
+      case 'cylinder': add(new T.CylinderGeometry(.5, .5, 1, 28), M(c, 1)); break;
+      case 'torus': add(new T.TorusGeometry(.5, .15, 16, 48), M(c, 1)); break;
+      case 'plane': { const m = add(new T.PlaneGeometry(1, 1), M(c, 1, { side: T.DoubleSide })); m.rotation.x = -Math.PI / 2; m.castShadow = false; break; }
+      case 'tree': add(new T.CylinderGeometry(.07, .11, .5, 8), M('#6b4a2b'), 0, .25, 0); add(new T.ConeGeometry(.42, .75, 9), M(c, 1), 0, .8, 0); add(new T.ConeGeometry(.3, .6, 9), M(c, 1), 0, 1.2, 0); break;
+      case 'house': { add(new T.BoxGeometry(1, .7, .9), M(c, 1), 0, .35, 0); const rf = add(new T.ConeGeometry(.78, .5, 4), M('#a33b3b'), 0, .95, 0); rf.rotation.y = Math.PI / 4; add(new T.BoxGeometry(.2, .35, .02), M('#3b2a1a'), 0, .175, .46); break; }
+      case 'stars': {
+        let sd = 7; const rnd = () => (sd = (sd * 16807) % 2147483647) / 2147483647, n = 450, pos = new Float32Array(n * 3);
+        for (let i = 0; i < n * 3; i++) pos[i] = rnd() - .5;
+        const geo = new T.BufferGeometry(); geo.setAttribute('position', new T.BufferAttribute(pos, 3));
+        const m = new T.PointsMaterial({ color: c, size: 2.2, sizeAttenuation: false }); all.push(m); tint.push(m); g.add(new T.Points(geo, m)); break;
+      }
+      case 'person': {
+        const skin = M('#f0c08a'), pants = M('#2b3a55'), eye = M('#111111'), cape = M('#d33', 0, { side: T.DoubleSide }), shirt = M(c, 1);
+        const holder = new T.Group(), fig = new T.Group(); holder.position.y = .9; fig.position.y = -.9; holder.add(fig); g.add(holder);
+        add(new T.BoxGeometry(.26, .62, .5), shirt, 0, 1.11, 0, fig);
+        add(new T.SphereGeometry(.2, 24, 16), skin, 0, 1.6, 0, fig);
+        add(new T.SphereGeometry(.035, 8, 8), eye, .17, 1.64, .08, fig); add(new T.SphereGeometry(.035, 8, 8), eye, .17, 1.64, -.08, fig);
+        const limb = (mat, len, r, py, pz) => { const pv = new T.Group(); pv.position.set(0, py, pz); fig.add(pv); add(new T.CylinderGeometry(r, r * .9, len, 10), mat, 0, -len / 2, 0, pv); return pv; };
+        const armL = limb(shirt, .6, .07, 1.38, .32), armR = limb(shirt, .6, .07, 1.38, -.32), legL = limb(pants, .8, .09, .8, .12), legR = limb(pants, .8, .09, .8, -.12);
+        const cp = new T.Group(); cp.position.set(-.14, 1.4, 0); fig.add(cp); const cpm = add(new T.PlaneGeometry(.5, .85), cape, 0, -.42, 0, cp); cpm.rotation.y = Math.PI / 2; cp.visible = false;
+        rig = { holder, fig, armL, armR, legL, legR, cape: cp };
+        break;
+      }
+    }
+    return { g, all, tint, rig };
+  }
+  /* позы человечка — переключаются мгновенно (для склеек) */
+  function poseUp(r, pose, t) {
+    const S = Math.sin; let pitch = 0, aL = S(t * 1.6) * .05, aR = -aL, lL = 0, lR = 0, bob = S(t * 1.6) * .01, yaw = 0, cape = false;
+    if (pose === 'walk' || pose === 'run') { const run = pose === 'run', p = t * (run ? 9 : 5.5), a = run ? .95 : .6; lL = S(p) * a; lR = -lL; aL = -S(p) * a * .8; aR = -aL; bob = Math.abs(S(p)) * (run ? .09 : .04); pitch = run ? .2 : 0; }
+    else if (pose === 'fly') { pitch = 1.45; aL = 3 + S(t * 3) * .1; aR = 3 - S(t * 3) * .1; lL = .1 + S(t * 8) * .15; lR = .1 - S(t * 8) * .15; bob = S(t * 2) * .1 + .15; cape = true; }
+    else if (pose === 'jump') { aL = aR = 2.6; lL = lR = .5; bob = Math.abs(S(t * 3)) * .6; }
+    else if (pose === 'wave') { aR = 2.7 + S(t * 9) * .35; aL = .05; }
+    else if (pose === 'dance') { const p = t * 7; aL = 2 + S(p) * .7; aR = 2 + S(p + Math.PI) * .7; lL = S(p) * .3; lR = -lL; yaw = S(p * .5) * .4; bob = Math.abs(S(p)) * .07; }
+    r.holder.rotation.z = -pitch; r.holder.rotation.y = yaw; r.fig.position.y = -.9 + bob;
+    r.armL.rotation.z = aL; r.armR.rotation.z = aR; r.legL.rotation.z = lL; r.legR.rotation.z = lR;
+    r.cape.visible = cape; if (cape) r.cape.rotation.z = .15 + S(t * 12) * .12;
+  }
+  function init3(W, H) {
+    const T = window.THREE; if (!T || !scene) return null;
+    if (!th) {
+      const cvs = document.createElement('canvas'); let R;
+      try { R = new T.WebGLRenderer({ canvas: cvs, antialias: true, alpha: true, preserveDrawingBuffer: true }); } catch (e) { return null; }
+      R.shadowMap.enabled = true; R.shadowMap.type = T.PCFSoftShadowMap; R.setClearColor(0x000000, 0); R.setPixelRatio(1);
+      th = { R, cvs, ref: null, w: 0, h: 0 };
+    }
+    if (th.w !== W || th.h !== H) { th.R.setSize(W, H, false); th.w = W; th.h = H; }
+    if (th.ref !== scene) {
+      th.S = new T.Scene(); th.cam = new T.PerspectiveCamera(50, W / H, .1, 600);
+      th.S.add(new T.HemisphereLight(0xcfe3ff, 0x4a4a55, .95));
+      const L = new T.DirectionalLight(0xffffff, 1.15); L.position.set(8, 14, 7); L.castShadow = true; L.shadow.mapSize.set(2048, 2048);
+      const sc = L.shadow.camera; sc.left = -25; sc.right = 25; sc.top = 25; sc.bottom = -25; sc.near = 1; sc.far = 60; L.shadow.bias = -.0005; th.S.add(L);
+      th.items = scene.objects.filter(is3).map(o => Object.assign({ o }, mk3(T, o))); th.items.forEach(it => th.S.add(it.g));
+      th.ref = scene;
+    }
+    return th;
+  }
+  function render3(g, W, H, t) {
+    const x = init3(W, H); if (!x) return;
+    const cs = stateAt(scene.camObj, t);
+    x.cam.fov = cs.fov; x.cam.aspect = W / H; x.cam.updateProjectionMatrix(); x.cam.position.set(cs.x, cs.y, cs.z); x.cam.lookAt(cs.lx, cs.ly, cs.lz);
+    x.items.forEach(it => {
+      const s = stateAt(it.o, t), op = clamp(s.opacity, 0, 1), tr = op < .999;
+      it.g.visible = op > .01; it.g.position.set(s.x, s.y, s.z); it.g.rotation.set(rad(s.rx), rad(s.rot), rad(s.rz), 'YXZ'); it.g.scale.setScalar(Math.max(.001, s.size));
+      it.all.forEach(m => { if (m.transparent !== tr) { m.transparent = tr; m.needsUpdate = true; } m.opacity = op; });
+      it.tint.forEach(m => m.color.set(s.color));
+      if (it.rig) poseUp(it.rig, s.pose || 'idle', t);
+    });
+    x.R.render(x.S, x.cam);
+    g.drawImage(x.cvs, 0, 0, W, H);
+  }
+  function frame(g, W, H, t) {
+    const bg = bgAt(t);
+    if (Array.isArray(bg)) { const gr = g.createLinearGradient(0, 0, 0, H); gr.addColorStop(0, css(rgbA(bg[0]))); gr.addColorStop(1, css(rgbA(bg[1] || bg[0]))); g.fillStyle = gr; }
+    else g.fillStyle = css(rgbA(bg));
+    g.fillRect(0, 0, W, H);
+    scene.objects.forEach(o => { if (!is3(o)) drawObj(g, W, H, o, t); });
+    if (has3D(scene)) render3(g, W, H, t);
+    fxPost(g, W, H, t);
+    scene.texts.forEach(x => drawText(g, W, H, x, t, false));
+    scene.subs.forEach(x => drawText(g, W, H, x, t, true));
+  }
+  function normOld(j) {
     const s = { dur: clamp(num(j.duration, 8), 1, 60), ar: j.aspect === '9:16' ? '9:16' : '16:9', bg: j.bg || '#111827', audio: String(j.audio || ''), vol: clamp(num(j.volume, 0.8), 0, 1), objects: [], actions: [], texts: [], subs: [] };
     (j.objects || []).slice(0, 40).forEach((o, i) => s.objects.push({ id: String(o.id != null ? o.id : 'o' + i), shape: SH.includes(o.shape) ? o.shape : 'square', color: o.color || '#6d73e8', x: num(o.x, .5), y: num(o.y, .5), size: num(o.size, .15), rot: num(o.rot, 0), opacity: num(o.opacity, 1) }));
     (j.actions || []).slice(0, 200).forEach(a => s.actions.push({ t: num(a.t, 0), d: Math.max(.01, num(a.d, 1)), id: String(a.id), x: a.x != null ? a.x : a.move && a.move[0], y: a.y != null ? a.y : a.move && a.move[1], size: a.size, rot: a.rot != null ? a.rot : a.rotate, color: a.color, opacity: a.opacity }));
@@ -7875,7 +8048,7 @@ button{touch-action:manipulation}
     tx(j.texts, s.texts); tx(j.subs, s.subs);
     return s;
   }
-  function stateAt(o, t) {
+  function stateAtOld(o, t) {
     const s = { x: o.x, y: o.y, size: o.size, rot: o.rot, opacity: o.opacity, color: o.color };
     for (const a of scene.actions) {
       if (t < a.t) break;
@@ -7929,7 +8102,7 @@ button{touch-action:manipulation}
     g.fillStyle = css(rgbA(it.color || '#fff')); L.forEach((l, i) => g.fillText(l, cx, y0 + i * lh));
     g.restore();
   }
-  function frame(g, W, H, t) {
+  function frameOld(g, W, H, t) {
     if (Array.isArray(scene.bg)) { const gr = g.createLinearGradient(0, 0, 0, H); gr.addColorStop(0, css(rgbA(scene.bg[0]))); gr.addColorStop(1, css(rgbA(scene.bg[1] || scene.bg[0]))); g.fillStyle = gr; }
     else g.fillStyle = css(rgbA(scene.bg));
     g.fillRect(0, 0, W, H);
@@ -7962,6 +8135,7 @@ button{touch-action:manipulation}
   function btns(run) { const p = Q('vmPlay'), r = Q('vmRec'); if (p) p.textContent = run ? '⏹ Стоп' : '▶ Смотреть'; if (r) r.disabled = run; }
   async function run(record) {
     stop(); const cv = Q('vmCanvas'), g = cv.getContext('2d'), W = cv.width, H = cv.height, info = Q('vmInfo');
+    if (has3D(scene)) { try { info.textContent = '⏳ Загружаю Three.js…'; await loadThree(); } catch (e) { info.textContent = '⚠️ Three.js не загрузился — 3D не покажу'; } }
     if (scene.audio && !audioBuf) { try { info.textContent = '⏳ Загружаю музыку…'; await loadAudio(scene.audio); } catch (e) { info.textContent = '⚠️ Музыка не загрузилась (' + (e.message || e) + '), будет без звука'; } }
     const mime = record && window.MediaRecorder && ['video/webm;codecs=vp9,opus', 'video/webm;codecs=vp8,opus', 'video/webm'].find(m => MediaRecorder.isTypeSupported(m));
     if (record && !mime) return toast('⚠️ Запись видео здесь не поддерживается');
@@ -8013,6 +8187,7 @@ button{touch-action:manipulation}
     const cv = Q('vmCanvas'), v = scene.ar === '9:16'; cv.width = v ? 720 : 1280; cv.height = v ? 1280 : 720;
     cv.style.cssText = 'display:block;margin:0 auto 10px;max-width:100%;border-radius:10px;background:#000;' + (v ? 'max-height:58dvh;width:auto' : 'width:100%');
     frame(cv.getContext('2d'), cv.width, cv.height, 0);
+    if (has3D(scene)) loadThree().then(() => { if (scene && cv.isConnected) frame(cv.getContext('2d'), cv.width, cv.height, 0); }).catch(() => {});
     Q('vmInfo').textContent = scene.dur + ' с · объектов: ' + scene.objects.length + (scene.audio ? ' · 🎵 музыка' : '');
     o.classList.add('open');
   }
@@ -8026,12 +8201,22 @@ button{touch-action:manipulation}
     const s = norm(j || {});
     if (!s.objects.length && !s.texts.length && !s.subs.length) throw new Error('в сцене нет ни объектов, ни текстов, ни субтитров');
     scene = s; state.videoScene = j; save();
+    let note3 = ''; if (has3D(s)) { try { await loadThree(); } catch (e) { note3 = ' Three.js не загрузился (' + (e.message || e) + ') — 3D-объекты не показаны.'; } }
     let note = '';
     if (s.audio) { try { await loadAudio(s.audio); } catch (e) { audioBuf = null; note = ' Музыку загрузить не удалось (' + (e.message || e) + ') — ролик без звука; нужна прямая ссылка на .mp3.'; } } else audioBuf = null;
     openUI();
-    return { ok: true, text: 'Видео собрано: ' + s.dur + ' с, объектов ' + s.objects.length + ', текстов ' + s.texts.length + ', субтитров ' + s.subs.length + '. Пользователь видит предпросмотр и может записать файл .webm.' + note + ' Для правок пришли сцену целиком.' };
+    return { ok: true, text: 'Видео собрано: ' + s.dur + ' с, объектов ' + s.objects.length + ', текстов ' + s.texts.length + ', субтитров ' + s.subs.length + '. Пользователь видит предпросмотр и может записать файл .webm.' + note + ' Для правок пришли сцену целиком.' + note3 };
   };
   window.videoProto = function () {
+    let s = `\nВИДЕО (2D + 3D на Three.js, монтаж жёсткими склейками): для ролика вызови В КОНЦЕ ответа <video>JSON</video> (один JSON; внутри можно любые символы, в т.ч. «<»; закрывай строго </video>). JSON: {"duration":1-60,"aspect":"16:9"|"9:16","bg":"#hex"|["#верх","#низ"],"audio":"прямая ссылка на .mp3 (найди через web_search/web_open, не выдумывай)","volume":0-1,"objects":[{"id","shape","color","x","y","z","size","rot","rx","rz","opacity","pose"}],"camera":{"x","y","z","lx","ly","lz","fov"},"actions":[{"t","d","id","x","y","z","size","rot","rx","rz","color","opacity","pose","ease":"linear|in|out|inout"}],"cuts":[{"t","fx":"none|flash|glitch|zoom|shake|dip","bg":"#hex","camera":{…новый ракурс},"set":[{"id","x","y","z","rot","pose","color"}]}],"texts":[{"t","d","text","x","y","size","color"}],"subs":[{"t","d","text"}]}.
+actions плавно ведут свойства (d секунд); d:0 или "cut":true — мгновенно; pose переключается мгновенно в момент t; id:"camera" двигает камеру. 
+cuts — ЖЁСТКИЕ СКЛЕЙКИ (jump cut): в момент t кадр резко меняется — новый ракурс камеры, новые позы/позиции/цвета объектов, другой фон; fx — эффект на стыке (none = чистый резкий монтаж).
+2D-фигуры: circle|square|triangle|star|cube|ring; x,y,size — доли кадра 0..1. 3D-фигуры (рисует Three.js; x,y,z и size — метры, y вверх; камера по умолчанию (0,2,8) смотрит на (0,1,0), fov 50): box|sphere|cone|cylinder|torus|plane (земля: size=ширина, y=0)|tree|house|stars (небо, size≈60)|person (человек 1.8 м при size 1, y=0 — стоит на земле, лицом к +x при rot=0, rot — поворот вокруг вертикали). Позы person: idle|walk|run|fly|jump|wave|dance. rx/rz — наклон в градусах.
+Монтаж: делай 6–15 склеек по 1–3 с, меняй ракурсы (общий/крупный/сверху/сзади), позы и фон. Пример: герой идёт (pose walk, x растёт linear), на t=3 склейка {"t":3,"fx":"flash","set":[{"id":"hero","pose":"fly","y":4}],"camera":{"x":0,"y":3,"z":9,"lx":0,"ly":4,"lz":0}} — в следующем кадре он уже летит. Правка = новая сцена целиком.`;
+    if (state.videoScene) { try { s += '\nТекущая сцена: ' + JSON.stringify(state.videoScene).slice(0, 4000); } catch (_) {} }
+    return s;
+  };
+  window.videoProtoOld = function () {
     let s = `\nВИДЕО: для ролика (фигуры, анимация, тексты, субтитры, музыка) вызови В КОНЦЕ ответа <video>JSON</video>. JSON: {"duration":1-60 с,"aspect":"16:9"|"9:16","bg":"#hex"|["#a","#b"],"audio":"прямая ссылка на .mp3 (найди через web_search/web_open, не выдумывай)","volume":0-1,"objects":[{"id","shape":"circle|square|triangle|star|cube|ring","color","x","y","size","rot","opacity"}],"actions":[{"t","d","id","x","y","size","rot","color","opacity"}] (плавно ведут свойства объекта к значениям),"texts":[{"t","d","text","x","y","size","color"}],"subs":[{"t","d","text"}]}. x,y,size — доли кадра 0..1, rot — градусы, t/d — секунды. Правка = новая сцена целиком. Без символа «<» в значениях.`;
     if (state.videoScene) { try { s += '\nТекущая сцена: ' + JSON.stringify(state.videoScene).slice(0, 3000); } catch (_) {} }
     return s;
